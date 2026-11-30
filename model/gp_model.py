@@ -718,17 +718,20 @@ class SparseFITCGP:
         Qtt_diag = np.power(Ws.T, 2).sum(axis=-1)
         diag = Ktt_diag - Qtt_diag + self.variance
 
-        Luu_T_inv_Ws = self._solve_luu_t(Ws)
-        B_tmp = (Luu_T_inv_Ws * (1.0 / diag)) @ Luu_T_inv_Ws.T
+        # Phi = Kuu^{-1} k(z, U) and B = Phi Phi^T / diag is rank one, so every
+        # M x M product below is a scaled outer product of a single vector.
+        # Keeping it in that form costs O(M^2) instead of O(M^3).
+        Phi = self._solve_luu_t(Ws)          # (M, 1)
+        d = float(np.asarray(diag).reshape(-1)[0])
 
-        Su_B = self.Su @ B_tmp
-        denom = 1.0 + np.trace(Su_B)
-        self.Su = self.Su - (Su_B @ self.Su) / denom
+        a0 = self.Su @ Phi                   # (M, 1)
+        denom1 = 1.0 + float(Phi.T @ a0) / d
+        self.Su = self.Su - (a0 @ a0.T) / (d * denom1)
 
-        Su_B = self.Su @ B_tmp
-        denom = 1.0 + np.trace(Su_B)
-        self.mu = (np.eye(self.M) - Su_B / denom) @ self.mu \
-            + (self.Su @ Luu_T_inv_Ws * (1.0 / diag)) @ Y_new
+        a1 = a0 / denom1
+        denom2 = 2.0 - 1.0 / denom1
+        mean_term = float(Phi.T @ self.mu)
+        self.mu = self.mu + a1 / d * (float(Y_new.reshape(-1)[0]) - mean_term / denom2)
 
     def update_L(self) -> None:
         if not self.L_updated:
