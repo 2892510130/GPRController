@@ -296,9 +296,29 @@ window-noninc  ASGP 滑窗
 然后在**正常工况**连续跑 `--rounds` 轮；第 0 轮现场 fit 且不做在线更新，
 第 r≥1 轮读取上一轮保存的模型继续更新。
 
+### 超参数口径：默认用「未训练」的那组
+
+`--params {default,trained}`，**默认 `default`**：
+
+| 值 | 含义 |
+| --- | --- |
+| `default` | 4.6.2.3 的 “default” 类：`[noise_var=1e-8, signal_var=1.0, lengthscale=1.0×12]`，先验几乎无信息 |
+| `trained` | GPy 在录制数据上以最大边缘似然拟合出的超参数 |
+
+为什么默认用 `default`：轮次协议要考察的是**在线更新能否替换掉错误先验**。
+如果超参数已经训练好，先验本就贴合残差，第 0 轮误差就很小，留给更新规则的
+改进空间很小，甚至一个误触发的诱导点就会让结果变差——那时比较的是
+“先验已经很准时的微调能力”，而不是“自适应能力”。
+
+两种口径的**录制数据与诱导点输入完全相同**（同一次 `train_from_record`），
+只替换核超参数，因此可以直接对比。
+
 ```bash
-# 默认 8 条 arm，各 10 轮（有噪声 + 无噪声都跑）
+# 默认 8 条 arm，各 10 轮（有噪声 + 无噪声都跑），未训练超参数
 python -m play.rule_rounds --rounds 10
+
+# 用 GPy 训练出的超参数（产物前缀变成 rr_trained）
+python -m play.rule_rounds --rounds 10 --params trained
 
 # 只跑无噪声（确定性，种子失效）
 python -m play.rule_rounds --rounds 10 --no-noise
@@ -311,18 +331,22 @@ python -m play.rule_rounds --rounds 10 --rules vfe bijl
 python -m play.rule_rounds --rounds 10 --expand-rules vfe bijl
 ```
 
-参数：`--rounds`（默认 10）、`--restarts`（默认 2）、`--tag`（默认 `rr`）、
+参数：`--rounds`（默认 10）、`--restarts`（默认 2）、
+`--params`（默认 `default`）、`--tag`（默认 `rr_<params>`）、
 `--rules`、`--expand-rules`（默认 `vfe`）、`--no-noise`、`--only-noise`。
 
 产物：
 
 ```text
 log/sweep/<tag>_rounds.csv              # 每 (arm × 轮次) 一行
-log/sweep/<tag>_train_n_params.txt      # 有噪声训练的超参数
-log/sweep/<tag>_train_nn_params.txt     # 无噪声训练的超参数
+log/sweep/<tag>_train_n_params.txt      # 有噪声训练的超参数（GPy 拟合值）
+log/sweep/<tag>_train_nn_params.txt     # 无噪声训练的超参数（GPy 拟合值）
 log/sweep/rr_<arm>_<n|nn>_<round>.txt   # 每轮的控制器日志
 log/save_<tag>_<n|nn>_<arm>_0.npy / _1.npy
 ```
+
+> `--params default` 时 CSV 里的数值用未训练超参数，但 `*_params.txt` 记录的仍是
+> GPy 的拟合结果（它是训练过程的副产物）；需要区分请在文件名上看 `<tag>`（`rr_default` / `rr_trained`）。
 
 CSV 字段：`arm, rule, incremental, noise, round, steps, terminated, mean_lat,
 max_lat, mean_head, max_head, m_final, ms_per_step`。

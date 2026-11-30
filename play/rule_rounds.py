@@ -21,9 +21,18 @@ mechanism: Bijl is a pure mu/Su recursion, and AGP (``update_method="agp"``)
 already ships its own marginal-contribution add/prune. ``--expand-rules`` adds
 incremental arms for other rules if the question is "does expansion help rule X".
 
+By default the online model uses the *uninformed* hyper-parameters of the 4.6.2.3
+"default" class (unit signal variance, unit ARD length-scales, tiny likelihood
+noise), because that is the regime in which the round-based protocol is meant to
+show adaptation: a well-trained prior already fits the residuals, leaving little
+for the update rules to improve. Pass ``--params trained`` to use the GPy-fitted
+hyper-parameters instead; the recorded data and the optimized inducing inputs are
+the same either way, so the two runs differ only in the kernel hyper-parameters.
+
 Usage::
 
-    python -m play.rule_rounds --rounds 10          # 8 arms
+    python -m play.rule_rounds --rounds 10          # 8 arms, default hyper-parameters
+    python -m play.rule_rounds --rounds 10 --params trained
     python -m play.rule_rounds --rounds 10 --no-noise   # deterministic, seed-free
     python -m play.rule_rounds --rounds 10 --expand-rules vfe bijl
 """
@@ -40,6 +49,7 @@ import numpy as np
 from controller import MPCList
 from play.mpc_closed_loop import SimulationRunner
 from play.pipeline_sweep import record_nominal, train_from_record
+from play.unlearn_rounds import default_params
 from trajectory import Trajectory
 from utils import Config
 
@@ -129,7 +139,12 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--rounds", type=int, default=10)
     ap.add_argument("--restarts", type=int, default=2)
-    ap.add_argument("--tag", default="rr")
+    ap.add_argument("--tag", default=None,
+                    help="artifact prefix (default: rr_<params>)")
+    ap.add_argument("--params", choices=["default", "trained"], default="default",
+                    help="hyper-parameters of the online model: the uninformed unit "
+                         "prior of the 4.6.2.3 'default' class (default), or the "
+                         "GPy-fitted ones (trained)")
     ap.add_argument("--rules", nargs="*", default=list(RULES), choices=list(RULES))
     ap.add_argument("--no-noise", action="store_true",
                     help="disable process noise for recording, training and deployment")
@@ -140,6 +155,7 @@ def main() -> None:
                     help="rules that also get an 'incremental' arm (default: vfe only)")
     args = ap.parse_args()
 
+    tag = args.tag or f"rr_{args.params}"
     os.makedirs(OUT_DIR, exist_ok=True)
     track = Trajectory(TRACK)
 
@@ -147,23 +163,28 @@ def main() -> None:
     if args.only_noise:
         noise_levels = [True]
 
-    csv_path = os.path.join(OUT_DIR, f"{args.tag}_rounds.csv")
+    csv_path = os.path.join(OUT_DIR, f"{tag}_rounds.csv")
     with open(csv_path, "w", newline="", encoding="utf-8") as fh:
         writer = csv.DictWriter(fh, fieldnames=FIELDS)
         writer.writeheader()
 
         for noise in noise_levels:
             level = "n" if noise else "nn"
-            train_tag = f"{args.tag}_train_{level}"
+            train_tag = f"{tag}_train_{level}"
             print(f"\n=== noise={noise}: recording + training ({train_tag}) ===", flush=True)
             raw = record_nominal("bad_wheel", train_tag, track,
                                  wheel_left=TRAIN_WHEEL_LEFT, add_noise=noise)
-            data_path, n_data, params = train_from_record(
+            data_path, n_data, fitted = train_from_record(
                 raw, train_tag, 40, 3, 0, args.restarts
             )
+            # ``--params default`` keeps the recorded data and the optimized
+            # inducing inputs but replaces the hyper-parameters with the
+            # uninformed unit prior, exactly as the 4.6.2.3 "default" class does.
+            params = fitted if args.params == "trained" else default_params()
+            print(f"[params] mode={args.params}", flush=True)
 
             for spec in arms(args.rules, args.expand_rules):
-                prefix = f"log/save_{args.tag}_{level}_{spec['arm']}"
+                prefix = f"log/save_{tag}_{level}_{spec['arm']}"
                 for rnd in range(args.rounds):
                     label = f"{spec['arm']} noise={noise} round={rnd}"
                     print(f"[{label}]", flush=True)
