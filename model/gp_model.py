@@ -616,8 +616,9 @@ class SparseFITCGP:
         if self.gaussian_opts.normalize_y is True:
             Y_new = self.normalizer.normalize(Y_new)
 
-        self.update_L()
-
+        # The recursive update only needs Luu, mu, Su and the kernel, so the
+        # O(M^2 N) Cholesky rebuild is left to whoever actually reads ``L``
+        # (predict_cholesky, save_model, update_mu_su(from_scratch=True)).
         if Ksu is None:
             Ksu = _kern_K(self.kern, X_new, self.U)
         # When the new data is far from the original data, Ktt_diag - Qtt_diag will close to 1, make the update not useful
@@ -663,8 +664,9 @@ class SparseFITCGP:
         if self.gaussian_opts.normalize_y is True:
             Y_new = self.normalizer.normalize(Y_new)
 
-        self.update_L()
-
+        # The recursive update only needs Luu, mu, Su and the kernel, so the
+        # O(M^2 N) Cholesky rebuild is left to whoever actually reads ``L``
+        # (predict_cholesky, save_model, update_mu_su(from_scratch=True)).
         if Ksu is None:
             Ksu = _kern_K(self.kern, X_new, self.U)
         # When the new data is far from the original data, Ktt_diag - Qtt_diag will close to 1, make the update not useful
@@ -707,8 +709,7 @@ class SparseFITCGP:
         if self.gaussian_opts.normalize_y is True:
             Y_new = self.normalizer.normalize(Y_new)
 
-        self.update_L()
-
+        # Same as update(): the moment-matching recursion never reads ``L``.
         if Ksu is None:
             Ksu = _kern_K(self.kern, X_new, self.U)
 

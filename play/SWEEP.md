@@ -767,3 +767,8 @@ python -m play._agg2
     且精度反而更差（冗余点稀释后验）。
 15. **`rule_rounds` 的有/无噪声两组各自重新训练**，不是同一个初始模型；
     跨噪声档直接比较“同一条 arm”时要把这一点考虑进去。
+16. **`update()` / `update_batch()` / `update_mu_su_bijl()` 不再调用 `update_L()`**：
+    这三个递推只用 `Luu/mu/Su`，从不读 `L`，而 `update_L()` 会重建
+    `K = I + W D⁻¹ Wᵀ`（O(M²N)）并做 Cholesky。现在 `L` 由真正需要它的路径
+    （`predict_cholesky`、`save_model`、`update_mu_su(from_scratch=True)`）按需重建，
+    数值结果逐位不变（toy benchmark 复跑对比确认），但每步代价降到 O(M²)。
