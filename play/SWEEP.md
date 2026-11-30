@@ -363,6 +363,33 @@ python -m play.rule_rounds --rounds 10 --rules agp --window-size 100 --tag wsw_1
 `--rules`（默认三种）、`--no-expand`、`--window-size`（默认 0）、
 `--tag`（默认 `rr_<params>`）、`--no-noise`。
 
+#### 结果（2026-11-30，`--tag six_rules`）
+
+产出：`log/sweep/six_rules_rounds.csv`、`six_rules_summary.csv`、`six_rules_summary.md`、
+`six_rules_figures/*.pdf|png`（8 张图，每张 6 条曲线），由 `play/plot_rule_rounds.py` 绘制。
+
+横向误差 `mean|d|`（mm，mean(r1–9) / 第 9 轮）：
+
+| arm | bad_wheel·same | bad_wheel·cross | delay·same | delay·cross |
+| --- | --- | --- | --- | --- |
+| `osvgp` | 18.25 / 3.79 | 2.66 / **2.67** | 5.82 / **3.00** | 5.88 / 2.48 |
+| `osvgp_add` | **4.15** / 2.69 | 7.74 / 5.70 | 8.84 / 5.70 | 9.11 / 5.27 |
+| `bijl` | 18.17 / 4.93 | 2.80 / 3.31 | 7.75 / 4.06 | 7.90 / **2.23** |
+| `bijl_add` | 148.01 / 263.75 | 134.60 / 165.86 | 157.14 / 130.69 | 139.52 / 149.46 |
+| `agp` | 9.24 / **1.64** | 15.32 / 27.77 | 20.15 / 17.70 | 16.57 / 14.26 |
+| `agp_add` | 6.34 / 3.70 | 6.17 / 2.72 | 8.05 / 7.51 | 6.93 / 9.93 |
+
+要点：
+
+- **没有全局最优规则**：`agp` 只在 bad_wheel·same 最好，在其它三档明显落后；
+  `osvgp` 是唯一在四种情景下都稳定在 2.5–3.8 mm 的规则。
+- **扩充只在“先验最错 + 同域”时有用**，其余三档都变差。
+- **`bijl_add` 全部发散**（130–264 mm，最大横向误差触顶 0.5 m）：非变分矩匹配在
+  诱导点多、似然噪声极小时 `1/diag` 被放大，属数值问题。
+- **不删点没有造成精度衰减，但 `M` 会触顶**：默认超参数下判据几乎每步触发，
+  `*_add` 臂 `M` 达 219–342，`bijl_add` 与 `agp_add` 直接到上限 400；
+  对应单步耗时 35–98 ms，已超出 50 ms 控制周期。
+
 #### 历史结果：旧版 3 规则 × 2 工况（仅供参考）
 
 这些表来自 `update_method="agp"` 被删除之前的运行，arm 名与现在不同
