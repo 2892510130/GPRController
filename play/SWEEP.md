@@ -167,8 +167,14 @@ python -m play.compare_updates --scenario delay --params-tag delay3 --no-noise -
 | --- | --- |
 | `vfe` | 秩一变分/卡尔曼式后验更新（默认），`lambda_` 作为遗忘因子 |
 | `bijl` | Bijl & van Wingerden 的非变分 FITC 秩一更新 |
-| `window` | `add_new_data` + `remove_data(1)` 的定长滑窗 |
+| `window` | `add_new_data` + `remove_data(1)` 的 FIFO 滑窗（窗口长度见下） |
 | `agp` | 遗忘更新 + 按边际贡献加/删诱导点（预算 `2 × inducing_data_number`） |
+
+**`window` 的窗口长度不是常数 400，也不是超参数**：每步先 `add_new_data`（N+1），
+再 `remove_data(1)`（`keep[1:] = True`，丢**最旧**的 1 条），所以长度恒等于
+**初始训练样本数 N**，即录制文件里的可用特征行数。在 4.6.2.3 协议下约 391–392 条
+（≈19.6 s @ 50 ms）。由于一轮 episode 是 400 步，**一轮之内训练集几乎被完全轮换一次**，
+这也是滑窗在这类“遗忘错误先验”任务上特别有效的原因。
 
 #### 无噪声对照（种子失效）
 
