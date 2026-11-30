@@ -555,10 +555,11 @@ class LinearMPC:
         self.gpr_input[:, 3] = self.u_guess[1]
         if self.gaussian_dict.update_mu_su is True and self.first_iter is False:
             method = getattr(self.gaussian_dict, "update_method", "vfe")
-            if method in ("window", "agp"):
-                # These rules read the FITC/Cholesky state (data buffers and W),
-                # which add_new_inducing_quick() deliberately invalidates when
-                # add_mu_su is also enabled. Rebuild it once for this step.
+            if method == "window":
+                # The sliding-window rule reads the FITC/Cholesky state, which
+                # add_new_inducing_quick() invalidates. The default add path is
+                # the full add_new_inducing(), but rebuild defensively in case a
+                # quick add happened for a loaded model.
                 for gp in self.model.gaussian_model.gps:
                     if not getattr(gp, "cholesky_valid", True):
                         gp.sync_cholesky()
@@ -578,21 +579,16 @@ class LinearMPC:
                         gp.remove_data(gp.N - target)
                     else:
                         gp.remove_data(1)
-                elif method == "agp":
-                    # forgetting + marginal-contribution based add / prune
-                    gp.update(z_prev, residual)
-                    budget = 2 * int(self.gaussian_dict.inducing_data_number)
-                    if self._should_add_inducing(gp, budget):
-                        gp.add_new_inducing(self.gpr_input.copy())
-                    elif gp.M >= budget:
-                        gp.remove_inducing(int(np.argmin(gp.contributions())))
                 else:
                     gp.update(z_prev, residual)
         if self.gaussian_dict.add_mu_su is True:
+            # One shared expansion rule for every update method: add when the
+            # new point lies outside the inducing subspace, never prune (pruning
+            # would require a full refit, which does not fit the control budget).
             budget = 10 * self.gaussian_dict.inducing_data_number
             for gp in self.model.gaussian_model.gps:
                 if self._should_add_inducing(gp, budget):
-                    gp.add_new_inducing_quick(self.gpr_input.copy())
+                    gp.add_new_inducing(self.gpr_input.copy())
 
     def _should_add_inducing(self, gp, max_points: int) -> bool:
         """Inducing-point trigger.

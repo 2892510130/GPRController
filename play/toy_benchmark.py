@@ -9,13 +9,16 @@ Three settings from section 3.5 of the thesis (see tables 3.3-3.5):
 
 Methods implemented with the classes of this repository:
 
-``standard``    exact GPy GP, no online update
-``osvgp``       SparseFITCGP.update            (rank-one variational update)
-``bijl``        SparseFITCGP.update_mu_su_bijl (non-variational FITC update)
-``agp_window``  SparseFITCGP.add_new_data/remove_data with lambda = 0.99
-                (sliding window, what Graduate_Data calls AGP)
-``agp_addrm``   variational update with lambda = 0.99 plus marginal-contribution
-                inducing add/prune (the "real" AGP of this repository)
+``osvgp``   SparseFITCGP.update            (rank-one variational update)
+``bijl``    SparseFITCGP.update_mu_su_bijl (non-variational FITC update)
+``agp``     SparseFITCGP.add_new_data/remove_data with lambda = 0.99
+            (sliding window, the AGP used in the thesis)
+
+Expansion is a shared option (``--incremental``): the same
+``check_new_inducing_var`` threshold (1% of the prior variance) adds an inducing
+point for every method, and points are never pruned. The "real" AGP that
+re-fits the model at every update is not implemented here: it is far too slow
+for the online comparison.
 
 Metrics follow Graduate_Data/graduate.py: RMSE, MAE and NLL of the prediction at
 the update inputs against the update targets; timing is the mean per-update wall
@@ -34,7 +37,6 @@ import time
 
 import numpy as np
 from GPy.kern import RBF
-from GPy.models import GPRegression
 
 from model.gp_model import SparseFITCGP
 from utils import GaussianConfig
@@ -85,49 +87,24 @@ def run_method(case: str, method: str, incremental: bool):
     kernel = RBF(input_dim=1, variance=1.0, lengthscale=1.0)
     opts = make_opts()
 
-    if method == "full_gp":
-        gp_full = GPRegression(x, y, RBF(input_dim=1, variance=1.0, lengthscale=1.0),
-                               noise_var=NOISE_STD ** 2)
-        mu, var = gp_full.predict(x_update)
-        return metrics(mu, var, y_update), 0.0
-
     gp = SparseFITCGP(kernel, opts)
-    gp.fit(x, y, u_idx, NOISE_STD ** 2, lambda_=0.99 if method == "agp_window" else 1.0)
-
-    if method == "standard":
-        # baseline of the thesis: the sparse model right after fit, no update
-        mu, var = gp.predict(x_update, method="mu_su")
-        return metrics(mu, var, y_update), 0.0
+    gp.fit(x, y, u_idx, NOISE_STD ** 2, lambda_=0.99 if method == "agp" else 1.0)
 
     t0 = time.perf_counter()
     for xi, yi in zip(x_update, y_update):
         xi = xi.reshape(1, -1)
+        # One shared expansion rule for every update method, never pruned.
+        if incremental:
+            var_new, aa = gp.check_new_inducing_var(xi)
+            if var_new > aa * 0.01:
+                gp.add_new_inducing(xi)
         if method == "osvgp":
-            if incremental:
-                var_new, aa = gp.check_new_inducing_var(xi)
-                if var_new > aa * 0.01:
-                    gp.add_new_inducing(xi)
             gp.update(xi, yi)
         elif method == "bijl":
-            if incremental:
-                var_new, aa = gp.check_new_inducing_var(xi)
-                if var_new > aa * 0.01:
-                    gp.add_new_inducing(xi)
             gp.update_mu_su_bijl(xi, yi)
-        elif method == "agp_window":
-            if incremental:
-                var_new, aa = gp.check_new_inducing_var(xi)
-                if var_new > aa * 0.01:
-                    gp.add_new_inducing(xi)
+        elif method == "agp":
             gp.add_new_data(xi, np.atleast_1d(yi).reshape(1, 1))
             gp.remove_data(1)
-        elif method == "agp_addrm":
-            gp.update(xi, yi)
-            var_new, aa = gp.check_new_inducing_var(xi)
-            if var_new > aa * 0.01 and gp.M < 60:
-                gp.add_new_inducing(xi)
-            elif gp.M >= 60:
-                gp.remove_inducing(int(np.argmin(gp.contributions())))
         else:
             raise ValueError(method)
     elapsed = time.perf_counter() - t0
@@ -140,7 +117,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--cases", nargs="*", default=["same", "cross"])
     ap.add_argument("--methods", nargs="*",
-                    default=["standard", "osvgp", "bijl", "agp_window", "agp_addrm"])
+                    default=["osvgp", "bijl", "agp"])
     ap.add_argument("--repeats", type=int, default=1)
     ap.add_argument("--incremental", action="store_true")
     args = ap.parse_args()

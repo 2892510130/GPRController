@@ -208,9 +208,8 @@ def test_augmented_models_require_at_least_two_steps():
         LinearMPC(config, path, speed_profile)
 
 
-def test_window_update_survives_quick_inducing_add(monkeypatch):
-    """A quick inducing add invalidates the FITC state that the sliding-window
-    update needs; the controller must rebuild it instead of raising."""
+def test_window_update_survives_inducing_add(monkeypatch):
+    """The shared expansion rule keeps the FITC state valid for the window rule."""
     monkeypatch.setattr(linear_mpc_module, "Logger", _DummyLogger)
 
     config = _config("Kinematic Augmented Frenet Gaussian", 12)
@@ -222,7 +221,7 @@ def test_window_update_survives_quick_inducing_add(monkeypatch):
 
     path, speed_profile = _circle_path()
     mpc = LinearMPC(config, path, speed_profile)
-    # Force the expansion to fire so the Cholesky state really is invalidated.
+    # Force the expansion to fire on every step.
     monkeypatch.setattr(mpc, "_should_add_inducing", lambda gp, budget: True)
     try:
         _solve_once(mpc, config)
@@ -230,9 +229,35 @@ def test_window_update_survives_quick_inducing_add(monkeypatch):
         m_before = gp.M
         _solve_once(mpc, config)
         assert gp.M > m_before
-        assert gp.cholesky_valid is False  # the quick add invalidated it
+        # add_new_inducing() maintains Kuf/W/diag, so the state stays usable.
+        assert gp.cholesky_valid is True
         state = np.array(mpc.solve(), dtype=float)
         assert np.all(np.isfinite(state))
+    finally:
+        mpc.logger.close_log()
+
+
+def test_window_update_recovers_from_quick_add(monkeypatch):
+    """A quick add leaves the Cholesky state stale; the controller rebuilds it."""
+    monkeypatch.setattr(linear_mpc_module, "Logger", _DummyLogger)
+
+    config = _config("Kinematic Augmented Frenet Gaussian", 12)
+    config.mpc.mpcWindow = 6
+    config.gaussian.gpr_method = 0
+    config.gaussian.update_mu_su = True
+    config.gaussian.add_mu_su = False
+    config.gaussian.update_method = "window"
+
+    path, speed_profile = _circle_path()
+    mpc = LinearMPC(config, path, speed_profile)
+    try:
+        _solve_once(mpc, config)
+        gp = mpc.model.gaussian_model.gps[0]
+        gp.add_new_inducing_quick(mpc.gpr_input.copy())
+        assert gp.cholesky_valid is False
+        state = np.array(mpc.solve(), dtype=float)
+        assert np.all(np.isfinite(state))
+        assert gp.cholesky_valid is True
     finally:
         mpc.logger.close_log()
 

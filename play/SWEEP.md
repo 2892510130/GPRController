@@ -136,10 +136,10 @@ python -m play.sweep_closed_loop --tag full --repeats 3 --paper-params
 
 ### 2.3 在线更新规则：`compare_updates.py`
 
-在同一份训练模型上比较 8 个配置（docstring 写的是 seven，以代码为准）：
+在同一份训练模型上比较 7 个配置：
 
 ```text
-nominal / frozen / osvgp / osvgp_add / first / bijl / agp_window / agp
+nominal / frozen / osvgp / osvgp_add / first / bijl / agp
 ```
 
 依赖 `pipeline_sweep` 生成的 `<params-tag>_params.txt`：
@@ -163,12 +163,16 @@ python -m play.compare_updates --scenario delay --params-tag delay3 --no-noise -
 
 更新规则（`gaussian.update_method`）：
 
-| 值 | 行为 |
-| --- | --- |
-| `vfe` | 秩一变分/卡尔曼式后验更新（默认），`lambda_` 作为遗忘因子 |
-| `bijl` | Bijl & van Wingerden 的非变分 FITC 秩一更新 |
-| `window` | `add_new_data` + `remove_data(1)` 的 FIFO 滑窗（窗口长度见下） |
-| `agp` | 遗忘更新 + 按边际贡献加/删诱导点（预算 `2 × inducing_data_number`） |
+| 值 | 行为 | 论文中的名字 |
+| --- | --- | --- |
+| `vfe` | 秩一变分/卡尔曼式后验更新（默认），`lambda_` 作为遗忘因子 | OSVGP |
+| `bijl` | Bijl & van Wingerden 的非变分 FITC 秩一更新 | Bijl |
+| `window` | `add_new_data` + `remove_data(1)` 的 FIFO 滑窗（窗口长度见下） | AGP / ASGP |
+
+> 原先的 `update_method="agp"`（变分更新 + 遗忘 + 按边际贡献加/删诱导点）**已删除**：
+> 它不在论文里，而且剪枝实现有两个缺陷（把下标当删除个数、剪枝时 `fit()` 重置后验）。
+> 论文中的 AGP 就是 `window`。诱导点扩充是**所有规则共用**的一个开关（`add_mu_su`），
+> 只加不删——剪枝需要整模型重拟合，超出控制周期预算。
 
 **`window` 的窗口长度不是常数 400，也不是超参数**：每步先 `add_new_data`（N+1），
 再 `remove_data(1)`（`keep[1:] = True`，丢**最旧**的 1 条），所以长度恒等于
@@ -197,8 +201,11 @@ python -m play.compare_updates --scenario delay --params-tag delay3 --no-noise -
 | `osvgp_add` | 1.24 | 1.34 | 1.05 | 1.26 |
 | `first` | 1.64 | 1.41 | **0.76** | 1.66 |
 | `bijl` | 1.33 | 2.63 | 1.70 | **81.36（发散）** |
-| `agp_window` | 1.79 | 1.42 | 1.01 | 1.35 |
-| `agp` | 1.47 | 1.64 | 1.29 | 1.27 |
+| `agp` | 1.79 | 1.42 | 1.01 | 1.35 |
+
+> 这两张表是 `update_method="agp"` 被删除**之前**的产物；当时 `agp` 指“加/删诱导点”的实现，
+> `agp_window` 指滑窗。现在 `agp` 就是滑窗，所以上表里 `agp_window` 一行对应今天的 `agp`，
+> 而旧 `agp` 一行已无法复现。
 
 读法与注意：
 
@@ -242,7 +249,7 @@ python -m play.cross_domain \
 - `--train-scenario` / `--test-scenario`：可分别覆盖
 - `--criterion {subspace,variance}`、`--ratio`（默认 3.5）
 - `--rounds > 1`：多轮保存/加载（`log/save_round_*`）
-- `--variants`：默认 8 个（nominal/frozen/osvgp/osvgp_add/first/bijl/agp/agp_window）
+- `--variants`：默认 7 个（nominal/frozen/osvgp/osvgp_add/first/bijl/agp）
 
 产物：`log/sweep/<tag>_<scenario>.csv`、`log/sweep/<tag>_train_params.txt`、
 `log/sweep/cd_<scenario>_<variant>_<seed>.txt`。
@@ -280,33 +287,37 @@ log/save_<tag>_<class>_0.npy / _1.npy   （每轮覆盖，用于下一轮加载�
 
 ### 2.6 规则 × 增量 × 噪声的多轮对比：`rule_rounds.py`
 
-把 4.6.2.3 的轮次协议与“不同更新规则”对比合在一起。默认 **4 配置 × 2 噪声 = 8 条 arm**：
+把 4.6.2.3 的轮次协议与“不同更新规则”对比合在一起，对应 4.6.2.4。
+
+**6 条 arm = 3 种规则 × {不扩点, 扩点}**，名称与论文一致：
 
 ```text
-vfe-noninc     秩一变分递推（OSVGP）
-vfe-inc        OSVGP + 诱导点扩充
-bijl-noninc    Bijl 矩匹配递推
-window-noninc  ASGP 滑窗
+osvgp      OSVGP（秩一变分递推）              update_method="vfe"
+osvgp_add  OSVGP + 诱导点扩充
+bijl       Bijl 矩匹配递推                    update_method="bijl"
+bijl_add   Bijl + 诱导点扩充
+agp        AGP（定长数据滑窗）                update_method="window"
+agp_add    AGP + 诱导点扩充
 ```
 
-`gaussian.add_mu_su` 在实现上**与更新规则正交**（它是 `update_gp_model` 里独立的一段），
-但只有对“自身没有扩充机制”的规则才是有意义的设计轴：
+扩充是**所有规则共用**的一个开关（`add_mu_su`）：同一个 `check_new_inducing_var` 判据
+（超过先验方差的 1%）走同一个 `add_new_inducing`，**只加不删**。不加删点是因为剪枝要整模型
+`fit()` 重拟合，远超控制周期预算；实测上限 `10 × inducing_data_number = 400` 从未触及。
 
-- `bijl` 只是 `mu/Su` 的递推，论文里也不带扩充；
-- `agp`（`update_method="agp"`）**自带**按边际贡献的加/删诱导点，再叠 `add_mu_su`
-  等于双重扩充，不是“正确的 AGP”；
-- 所以默认只给 `vfe` 生成增量臂。若确实想问“扩充能不能救 Bijl”，用
-  `--expand-rules vfe bijl` 显式打开（会变成 6 配置 = 12 条 arm）。
+**4 个情景 = 2 种异常训练工况 × 2 条部署轨迹**：
+
+| 情景 | 录制/训练 | 部署轨迹 | 模型要“忘掉”的东西 |
+| --- | --- | --- | --- |
+| `bad_wheel` / `same` | `η_L=0.925`，`delay=1` | 原赛道 | 单侧驱动力不足的持续偏差 |
+| `bad_wheel` / `cross` | 同上 | 镜像赛道 | 偏差 + 曲率方向翻转 |
+| `delay` / `same` | `delay_window=2`，无故障 | 原赛道 | 100 ms 延迟的补偿 |
+| `delay` / `cross` | 同上 | 镜像赛道 | 延迟补偿 + 曲率方向翻转 |
+
+部署一律是**正常工况**（`delay_window=1`、无故障）。默认**只跑有噪声**、每条 arm 一次
+（不做多种子），共 6 × 4 × 10 = 240 个 episode。
 
 轮次协议与 2.5 相同：在异常工况录制并训练，然后在**正常工况**连续跑 `--rounds` 轮；
 第 0 轮现场 fit 且不做在线更新，第 r≥1 轮读取上一轮保存的模型继续更新。
-
-异常工况由 `--train-scenario` 指定，**部署固定为正常工况**（`delay_window=1`、无故障）：
-
-| 值 | 录制/训练工况 | 模型要“忘掉”的东西 |
-| --- | --- | --- |
-| `bad_wheel`（默认） | `delay=1, bad_wheel=True, η_L=0.925` | 单侧驱动力不足的持续偏差 |
-| `delay` | `delay_window=2, bad_wheel=False` | 100 ms 通信延迟的补偿 |
 
 ### 超参数口径：默认用「未训练」的那组
 
@@ -326,40 +337,36 @@ window-noninc  ASGP 滑窗
 只替换核超参数，因此可以直接对比。
 
 ```bash
-# 默认 8 条 arm，各 10 轮（有噪声 + 无噪声都跑），未训练超参数，驱动力不足工况
+# 默认：6 条 arm × 4 个情景，各 10 轮，有噪声，未训练超参数
 python -m play.rule_rounds --rounds 10
 
-# 延迟工况的 8 条 arm（产物前缀 rr_default_delay）
-python -m play.rule_rounds --rounds 10 --train-scenario delay
+# 只跑同域（原赛道）/ 只跑跨域（镜像赛道）
+python -m play.rule_rounds --rounds 10 --tracks same
+python -m play.rule_rounds --rounds 10 --tracks cross
 
-# 用 GPy 训练出的超参数（产物前缀变成 rr_trained_<scenario>）
+# 只跑某一种异常工况
+python -m play.rule_rounds --rounds 10 --train-scenarios delay
+
+# 只跑 3 条不扩点的 arm
+python -m play.rule_rounds --rounds 10 --no-expand
+
+# 用 GPy 训练出的超参数 / 关闭噪声
 python -m play.rule_rounds --rounds 10 --params trained
-
-# 只跑无噪声（确定性，种子失效）
 python -m play.rule_rounds --rounds 10 --no-noise
 
-# 只跑有噪声
-python -m play.rule_rounds --rounds 10 --only-noise
-
-# 只跑指定规则 / 给更多规则加增量臂
-python -m play.rule_rounds --rounds 10 --rules vfe bijl
-python -m play.rule_rounds --rounds 10 --expand-rules vfe bijl
-
 # 滑窗长度敏感性（window_size=0 表示保留整份训练集）
-python -m play.rule_rounds --rounds 10 --rules window --only-noise \
-    --train-scenario delay --window-size 100 --tag wsw_delay_100
+python -m play.rule_rounds --rounds 10 --rules agp --window-size 100 --tag wsw_100
 ```
 
 参数：`--rounds`（默认 10）、`--restarts`（默认 2）、
-`--params`（默认 `default`）、`--train-scenario`（默认 `bad_wheel`）、
-`--tag`（默认 `rr_<params>_<train-scenario>`）、
-`--window-size`（默认 0）、`--rules`、`--expand-rules`（默认 `vfe`）、
-`--no-noise`、`--only-noise`。
+`--params`（默认 `default`）、`--train-scenarios`（默认两种）、`--tracks`（默认两条）、
+`--rules`（默认三种）、`--no-expand`、`--window-size`（默认 0）、
+`--tag`（默认 `rr_<params>`）、`--no-noise`。
 
-> 历史产物 `log/sweep/rr_default_rounds.csv` 是在加入 `--train-scenario` 之前跑的，
-> 等价于 `rr_default_bad_wheel`，可以直接沿用。
+#### 历史结果：旧版 3 规则 × 2 工况（仅供参考）
 
-#### 结果：两种异常工况的排序并不一致
+这些表来自 `update_method="agp"` 被删除之前的运行，arm 名与现在不同
+（`vfe-noninc`→`osvgp`，`window-noninc`→`agp`），且当时只跑了有/无噪声两档、不含跨域。
 
 第 9 轮 `mean|d|`（mm，未训练超参数）：
 
@@ -391,27 +398,29 @@ python -m play.rule_rounds --rounds 10 --rules window --only-noise \
 产物：
 
 ```text
-log/sweep/<tag>_rounds.csv              # 每 (arm × 轮次) 一行
-log/sweep/<tag>_train_n_params.txt      # 有噪声训练的超参数（GPy 拟合值）
-log/sweep/<tag>_train_nn_params.txt     # 无噪声训练的超参数（GPy 拟合值）
-log/sweep/rr_<arm>_<n|nn>_<round>.txt   # 每轮的控制器日志
-log/save_<tag>_<n|nn>_<arm>_0.npy / _1.npy
+log/sweep/<tag>_rounds.csv                    # 每 (情景 × arm × 轮次) 一行
+log/sweep/<tag>_summary.csv                   # 每 (情景 × arm) 一行，均值/第9轮/最终 M/耗时
+log/sweep/<tag>_train_<scenario>_n_params.txt # 各训练工况的 GPy 拟合超参数
+log/sweep/rr_<tag>_<scenario>_<track>_<arm>_n_<round>.txt  # 每轮控制器日志
+log/save_<tag>_<scenario>_<track>_<arm>_0.npy / _1.npy
 ```
 
 > `--params default` 时 CSV 里的数值用未训练超参数，但 `*_params.txt` 记录的仍是
-> GPy 的拟合结果（它是训练过程的副产物）；需要区分请在文件名上看 `<tag>`（`rr_default` / `rr_trained`）。
+> GPy 的拟合结果（训练过程的副产物）；需要区分请看在 `<tag>`（`rr_default` / `rr_trained`）。
 
-CSV 字段：`arm, rule, incremental, noise, round, steps, terminated, mean_lat,
-max_lat, mean_head, max_head, m_final, ms_per_step`。
+CSV 字段：`train_scenario, test_track, arm, rule, incremental, noise, round, steps,
+terminated, mean_lat, max_lat, mean_head, max_head, m_final, ms_per_step`。
+
+汇总字段：`train_scenario, test_track, arm, mean_lat_r1_9, mean_lat_r9, max_lat_r1_9,
+mean_head_r1_9, mean_head_r9, m_final, ms_per_step`（误差单位 mm）。
 
 注意：
 
-- 有噪声与无噪声各自重新**录制 + 训练**（`<tag>_train_n/nn`），所以两组不是同一个初始模型；
-- 无噪声时每条 arm 完全确定，轮次之间的差异只来自在线更新本身；
-- 第 0 轮在同一个噪声档内对所有 arm 都相同（不更新、不扩点），可作为一致性检查；
-- `window`（滑窗）每步需要 Cholesky 状态，而“增量”里的 `add_new_inducing_quick`
-  会故意让它失效；控制器在 `window`/`agp` 分支会先 `sync_cholesky()` 再更新，
-  否则第 2 步就会抛 `RuntimeError`（见 9.13）。
+- 每条 arm 只跑一次、只跑有噪；需要无噪对照时加 `--no-noise`（确定性，种子失效）；
+- 第 0 轮对同一情景内所有 arm 都相同（不更新、不扩点），可作为一致性检查；
+- 扩点走全量 `add_new_inducing`，滑窗规则不需要额外的 `sync_cholesky()`；
+- 默认超参数下扩充判据会频繁触发，`M` 可从 40 涨到 240 左右，**单步耗时随之上升**
+  （滑窗 + `M≈239` 实测约 115 ms/步，已超出 50 ms 控制周期）。
 
 ### 2.7 方差感知权重
 
@@ -507,11 +516,9 @@ python -m play.pred_benchmark
 方法：
 
 ```text
-standard    GPy 精确 GP，不更新（基线）
-osvgp       SparseFITCGP.update             （秩一/变分）
-bijl        SparseFITCGP.update_mu_su_bijl  （非变分 FITC）
-agp_window  add_new_data/remove_data，lambda=0.99（滑窗，Graduate_Data 里的 AGP）
-agp_addrm   变分更新 + 边际贡献加/删诱导点（本仓库的 AGP）
+osvgp   SparseFITCGP.update             （秩一/变分）
+bijl    SparseFITCGP.update_mu_su_bijl  （非变分 FITC）
+agp     add_new_data/remove_data，lambda=0.99（滑窗，即论文中的 AGP）
 ```
 
 ```bash
@@ -520,8 +527,10 @@ python -m play.toy_benchmark --repeats 20
 python -m play.toy_benchmark --cases same cross --incremental
 ```
 
-> `--incremental` 会在更新时先做 `check_new_inducing_var` 阈值判断，再扩诱导点；
-> 与 `agp_addrm` 的“加/删”是不同机制。
+> `--incremental` 对三条规则用**同一个**扩充判据（`check_new_inducing_var` 超过先验方差的 1%），
+> 只加不删。原来的 `standard`（其实是用 FITC 冒充的“标准 GP”）和 `agp_addrm`
+> （每步重拟合的“真 AGP”）已从脚本中删除：前者名不符实，后者计算量太大、论文未采用。
+> 需要精确 GP 基线时用 `play/pred_benchmark.py` 里的 `ExactGP`。
 
 ### 3.3 图 3.2 / 图 3.3
 
@@ -670,7 +679,7 @@ python -m play._agg2
 | `gaussian.inducing_data_number` | 40 | 初始诱导点数 |
 | `gaussian.add_mu_su` | 在线扩充上限 `10×` | `LinearMPC._should_add_inducing`；`agp` 内部预算 `2×` |
 | `gaussian.update_method` | `vfe / bijl / window / agp` | 见 2.3 |
-| `gaussian.lambda_` | `1.0` 或 `0.99` | 遗忘因子；闭环 `agp` 用 0.99；`agp_window` 在 toy 里用 0.99，闭环 `window` 方法不使用遗忘（1.0） |
+| `gaussian.lambda_` | `1.0` 或 `0.99` | 遗忘因子；闭环 `agp`（滑窗）用 0.99，其余用 1.0 |
 | `gaussian.inducing_criterion` | `subspace / variance` | 诱导点触发准则 |
 | `gaussian.variance_ratio` | 默认 4.0；`cross_domain` 用 3.5 | 仅 `variance` 准则 |
 | `mpc.variance_aware` | `aware_sweep` 中 `lam>0` 时开 | `lambda_var`、`aware_len=40` |
@@ -709,22 +718,23 @@ python -m play._agg2
    显式 `--wheel-left 0.925`。
 2. **`sweep_closed_loop` 追加 CSV**：同一 `--tag` 重跑会重复行；需要干净结果时先删旧 CSV。
 3. **`pipeline_sweep` / `compare_updates` / `aware_*` 覆盖 CSV**（`w` 模式），不要并行写同一路径。
-4. **`compare_updates` 实际是 8 个 variant**（docstring 写 seven，以 `VARIANTS` 为准）。
+4. **`compare_updates` 实际是 7 个 variant**（`VARIANTS` 为准）。
 5. **`aware_sweep` 的 docstring 候选 λ 已过时**；实际 `LAMBDAS=(0,0.05,0.1,0.25,0.5)`。
 6. **`replot_rounds` 硬编码绝对路径**（CSV 与输出目录）；换机器必须改。
 7. **`probe_*` 依赖已有日志/参数文件**，见第 4 节；数据/模型更新后检查硬编码路径。
 8. **`probe_wheel` 的 GP 参数是旧常量**；它主要用 `gpr_method=-1`，GP 参数只影响加载。
 9. **`make_figures` 依赖 `dump_trajectories` 的 npz**，顺序不能反。
-10. **`toy_benchmark` 的 `agp_window` 在 `fit` 时用 `lambda_=0.99`**；
-    `agp_addrm` 用变分更新 + 边际贡献加/删诱导点。
+10. **`toy_benchmark` 的 `agp` 在 `fit` 时用 `lambda_=0.99`**，其余规则用 1.0。
 11. **Seeds**：脚本用 `np.random.seed(seed)`；`pipeline_sweep` 的录制固定 seed=0。
 12. **训练特征与在线特征顺序必须一致**：训练用 `get_pre_processed_data`（newest-first），
     控制器日志的 `GPR Input` 也是同一顺序。
-13. **滑窗/AGP 规则与“增量”不能裸配**：`add_new_inducing_quick` 会把
-    `cholesky_valid` 置为 `False`（只维护 `mu/Su`），而 `window` 的
-    `add_new_data`/`remove_data` 与 `agp` 的 `contributions()` 都要求 Cholesky 状态，
-    直接调用会抛 `RuntimeError`。`LinearMPC.update_gp_model` 现在会在这两种方法前
-    先 `sync_cholesky()`，因此可以正常跑；但这意味着**增量 + 滑窗**每步可能触发一次
-    矩阵重建，耗时随 `M` 增长，读 `ms_per_step` 时要注意。
-14. **`rule_rounds` 的有/无噪声两组各自重新训练**，不是同一个初始模型；
+13. **扩充统一走 `add_new_inducing`（全量增量），不再用 `add_new_inducing_quick`**。
+    quick 版本只维护 `mu/Su`，会把 `cholesky_valid` 置为 `False`；滑窗规则随后就需要
+    Cholesky 状态。控制器在 `window` 分支保留了 `sync_cholesky()` 兜底（仅在状态确实失效时
+    触发），所以手动调用 quick 也不会崩。全量增量每步只有几条样本触发，代价可忽略。
+14. **不加删点**：剪枝需要整模型 `fit()` 重拟合，超出控制周期预算；实测默认超参数下
+    判据会触发 200 次左右（`M` 从 40 涨到 ~240），仍远低于 `10 × inducing_data_number` 的
+    上限，因此不删点不会因“点到上限”而退化，但**`M` 大会显著拖慢单步耗时**（滑窗+M=239
+    实测约 115 ms/步）。
+15. **`rule_rounds` 的有/无噪声两组各自重新训练**，不是同一个初始模型；
     跨噪声档直接比较“同一条 arm”时要把这一点考虑进去。

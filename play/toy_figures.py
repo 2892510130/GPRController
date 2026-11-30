@@ -1,4 +1,4 @@
-"""Regenerate the three chapter-3 comparison figures."""
+﻿"""Regenerate the three chapter-3 comparison figures."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from model.gp_model import SparseFITCGP
 from play.toy_benchmark import NOISE_STD, make_data, make_opts
 
 PANELS = [("standard", "Before update"), ("osvgp", "OSVGP"),
-          ("bijl", "Bijl"), ("agp_window", "ASGP")]
+          ("bijl", "Bijl"), ("agp", "ASGP")]
 
 
 def run(case: str, method: str, incremental: bool):
@@ -27,7 +27,7 @@ def run(case: str, method: str, incremental: bool):
         return x, y, x_update, y_update, None, gp
 
     gp = SparseFITCGP(RBF(input_dim=1, variance=1.0, lengthscale=1.0), make_opts())
-    gp.fit(x, y, u_idx, NOISE_STD ** 2, lambda_=0.99 if method == "agp_window" else 1.0)
+    gp.fit(x, y, u_idx, NOISE_STD ** 2, lambda_=0.99 if method == "agp" else 1.0)
     for xi, yi in zip(x_update, y_update):
         xi = xi.reshape(1, -1)
         if incremental:
@@ -38,7 +38,7 @@ def run(case: str, method: str, incremental: bool):
             gp.update(xi, yi)
         elif method == "bijl":
             gp.update_mu_su_bijl(xi, yi)
-        elif method == "agp_window":
+        elif method == "agp":
             gp.add_new_data(xi, np.atleast_1d(yi).reshape(1, 1))
             gp.remove_data(1)
     return x, y, x_update, y_update, gp, None

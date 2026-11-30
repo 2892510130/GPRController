@@ -1,6 +1,6 @@
 """Closed-loop comparison of the online update rules.
 
-Eight configurations share the same trained per-scenario GP model:
+Seven configurations share the same trained per-scenario GP model:
 
     nominal      nominal MPC (no GP)
     frozen       zero-order GP-MPC, posterior fixed after training
@@ -8,8 +8,7 @@ Eight configurations share the same trained per-scenario GP model:
     osvgp_add    osvgp + threshold-triggered inducing-point expansion
     first        first-order GP-MPC, osvgp_add rule
     bijl         zero-order GP-MPC, non-variational FITC rank-one update
-    agp_window   zero-order GP-MPC, fixed-length sliding window
-    agp          zero-order GP-MPC, forgetting + marginal-contribution add/prune
+    agp          zero-order GP-MPC, fixed-length sliding window
 
 Usage::
 
@@ -51,8 +50,7 @@ VARIANTS = {
     "osvgp_add": (0, True, True, "vfe", 1.0),
     "first": (1, True, True, "vfe", 1.0),
     "bijl": (0, True, False, "bijl", 1.0),
-    "agp_window": (0, True, False, "window", 1.0),
-    "agp": (0, True, False, "agp", 0.99),
+    "agp": (0, True, False, "window", 1.0),
 }
 
 FIELDS = ["variant", "scenario", "seed", "steps", "terminated",
