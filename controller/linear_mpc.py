@@ -571,7 +571,13 @@ class LinearMPC:
                     gp.update_mu_su_bijl(z_prev, residual)
                 elif method == "window":
                     gp.add_new_data(z_prev, np.atleast_1d(residual).reshape(1, 1))
-                    gp.remove_data(1)
+                    target = int(getattr(self.gaussian_dict, "window_size", 0) or 0)
+                    if target > 0 and gp.N > target:
+                        # Keep exactly ``target`` most recent samples: the oldest
+                        # ``gp.N - target`` rows are dropped.
+                        gp.remove_data(gp.N - target)
+                    else:
+                        gp.remove_data(1)
                 elif method == "agp":
                     # forgetting + marginal-contribution based add / prune
                     gp.update(z_prev, residual)

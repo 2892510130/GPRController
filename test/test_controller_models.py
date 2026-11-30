@@ -235,6 +235,35 @@ def test_window_update_survives_quick_inducing_add(monkeypatch):
         assert np.all(np.isfinite(state))
     finally:
         mpc.logger.close_log()
+
+
+def test_window_update_honours_window_size(monkeypatch):
+    """window_size trims the FIFO buffer instead of rotating a single row."""
+    monkeypatch.setattr(linear_mpc_module, "Logger", _DummyLogger)
+
+    config = _config("Kinematic Augmented Frenet Gaussian", 12)
+    config.mpc.mpcWindow = 6
+    config.gaussian.gpr_method = 0
+    config.gaussian.update_mu_su = True
+    config.gaussian.add_mu_su = False
+    config.gaussian.update_method = "window"
+    config.gaussian.window_size = 12
+
+    path, speed_profile = _circle_path()
+    mpc = LinearMPC(config, path, speed_profile)
+    try:
+        _solve_once(mpc, config)
+        gp = mpc.model.gaussian_model.gps[0]
+        assert gp.N > 12            # the first solve does not update yet
+        _solve_once(mpc, config)
+        assert gp.N == 12           # trimmed to the configured length
+        _solve_once(mpc, config)
+        assert gp.N == 12
+    finally:
+        mpc.logger.close_log()
+
+
+def test_solver_is_reused_between_solves(monkeypatch):
     monkeypatch.setattr(linear_mpc_module, "Logger", _DummyLogger)
 
     config = _config("Kinematic Frenet", 4)

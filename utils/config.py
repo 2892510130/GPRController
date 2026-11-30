@@ -80,6 +80,10 @@ class GaussianConfig:
     # training-set reference, see variance_ratio)
     inducing_criterion:   str = "subspace"
     variance_ratio:       float = 4.0
+    # Length of the "window" update rule's data buffer. 0 keeps every sample the
+    # model was trained on and only rotates one row per step (FIFO); a positive
+    # value trims the buffer to that many rows, giving a true short sliding window.
+    window_size:          int = 0
 
     @classmethod
     def from_yaml(cls, file_path: str):

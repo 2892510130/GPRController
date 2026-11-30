@@ -298,9 +298,15 @@ window-noninc  ASGP 滑窗
 - 所以默认只给 `vfe` 生成增量臂。若确实想问“扩充能不能救 Bijl”，用
   `--expand-rules vfe bijl` 显式打开（会变成 6 配置 = 12 条 arm）。
 
-轮次协议与 2.5 相同：在异常工况（`bad_wheel, η_L=0.925`）录制并训练，
-然后在**正常工况**连续跑 `--rounds` 轮；第 0 轮现场 fit 且不做在线更新，
-第 r≥1 轮读取上一轮保存的模型继续更新。
+轮次协议与 2.5 相同：在异常工况录制并训练，然后在**正常工况**连续跑 `--rounds` 轮；
+第 0 轮现场 fit 且不做在线更新，第 r≥1 轮读取上一轮保存的模型继续更新。
+
+异常工况由 `--train-scenario` 指定，**部署固定为正常工况**（`delay_window=1`、无故障）：
+
+| 值 | 录制/训练工况 | 模型要“忘掉”的东西 |
+| --- | --- | --- |
+| `bad_wheel`（默认） | `delay=1, bad_wheel=True, η_L=0.925` | 单侧驱动力不足的持续偏差 |
+| `delay` | `delay_window=2, bad_wheel=False` | 100 ms 通信延迟的补偿 |
 
 ### 超参数口径：默认用「未训练」的那组
 
@@ -320,10 +326,13 @@ window-noninc  ASGP 滑窗
 只替换核超参数，因此可以直接对比。
 
 ```bash
-# 默认 8 条 arm，各 10 轮（有噪声 + 无噪声都跑），未训练超参数
+# 默认 8 条 arm，各 10 轮（有噪声 + 无噪声都跑），未训练超参数，驱动力不足工况
 python -m play.rule_rounds --rounds 10
 
-# 用 GPy 训练出的超参数（产物前缀变成 rr_trained）
+# 延迟工况的 8 条 arm（产物前缀 rr_default_delay）
+python -m play.rule_rounds --rounds 10 --train-scenario delay
+
+# 用 GPy 训练出的超参数（产物前缀变成 rr_trained_<scenario>）
 python -m play.rule_rounds --rounds 10 --params trained
 
 # 只跑无噪声（确定性，种子失效）
@@ -335,11 +344,49 @@ python -m play.rule_rounds --rounds 10 --only-noise
 # 只跑指定规则 / 给更多规则加增量臂
 python -m play.rule_rounds --rounds 10 --rules vfe bijl
 python -m play.rule_rounds --rounds 10 --expand-rules vfe bijl
+
+# 滑窗长度敏感性（window_size=0 表示保留整份训练集）
+python -m play.rule_rounds --rounds 10 --rules window --only-noise \
+    --train-scenario delay --window-size 100 --tag wsw_delay_100
 ```
 
 参数：`--rounds`（默认 10）、`--restarts`（默认 2）、
-`--params`（默认 `default`）、`--tag`（默认 `rr_<params>`）、
-`--rules`、`--expand-rules`（默认 `vfe`）、`--no-noise`、`--only-noise`。
+`--params`（默认 `default`）、`--train-scenario`（默认 `bad_wheel`）、
+`--tag`（默认 `rr_<params>_<train-scenario>`）、
+`--window-size`（默认 0）、`--rules`、`--expand-rules`（默认 `vfe`）、
+`--no-noise`、`--only-noise`。
+
+> 历史产物 `log/sweep/rr_default_rounds.csv` 是在加入 `--train-scenario` 之前跑的，
+> 等价于 `rr_default_bad_wheel`，可以直接沿用。
+
+#### 结果：两种异常工况的排序并不一致
+
+第 9 轮 `mean|d|`（mm，未训练超参数）：
+
+| 配置 | 驱动力不足·有噪 | 驱动力不足·无噪 | 延迟·有噪 | 延迟·无噪 |
+| --- | --- | --- | --- | --- |
+| `vfe-noninc` | 3.79 | 23.94 | 3.00 | 2.62 |
+| `vfe-inc` | 2.69 | 5.29 | 5.70 | **1.89** |
+| `bijl-noninc` | 4.93 | 22.47 | 4.05 | 2.70 |
+| `window-noninc` | **1.64** | **2.31** | 17.70 | 15.82 |
+
+结论：**滑窗只在“静态偏差”型失配（轮子异常）上占优；在“动态记忆”型失配（通信延迟）上，
+它是所有规则里最差的，而且不是长度问题**——见下一节的长度扫描。
+
+#### 滑窗长度扫描（有噪，第 9 轮 `mean|d|`，mm）
+
+| 场景 | W=50 | W=100 | W=200 | W=391（整份训练集） |
+| --- | --- | --- | --- | --- |
+| 驱动力不足 | 88.41 | 2.88 | 2.21 | **1.64** |
+| 延迟 | 105.32 | 17.12 | 30.58 | 17.70 |
+
+- 在可用区间内**越长越好**（88 → 2.88 → 2.21 → 1.64），所以“窗口长度≈episode 长度”
+  不是它占优的原因；占优来自“数据量足够 + 一轮内仍能把旧数据换掉”。
+- 存在**下限**：W=50（2.5 s）时 FIFO 缓冲太小，后验不稳定，延迟工况有 5 轮直接撞上
+  0.5 m 的终止判据。
+- 延迟工况在任何长度下都远差于 `vfe`，说明它缺的不是“更长的记忆”而是“结构化的历史”：
+  100 ms 延迟的补偿依赖“过去若干步指令 → 当前残差”的相关性，截断窗口会把这种相关性
+  一起丢掉。
 
 产物：
 

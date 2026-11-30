@@ -33,8 +33,13 @@ Usage::
 
     python -m play.rule_rounds --rounds 10          # 8 arms, default hyper-parameters
     python -m play.rule_rounds --rounds 10 --params trained
+    python -m play.rule_rounds --rounds 10 --train-scenario delay
     python -m play.rule_rounds --rounds 10 --no-noise   # deterministic, seed-free
     python -m play.rule_rounds --rounds 10 --expand-rules vfe bijl
+
+    # sliding-window length study: 0 keeps the whole training set
+    python -m play.rule_rounds --rounds 10 --rules window --only-noise \
+        --train-scenario delay --window-size 100 --tag wsw_delay_100
 """
 
 from __future__ import annotations
@@ -57,8 +62,14 @@ BASE_CONFIG = "config/mpc/linear_mpc_frenet.yaml"
 TRACK = "config/track/full_track_opt.yaml"
 OUT_DIR = "log/sweep"
 
-# abnormal condition used for recording / training
-TRAIN_WHEEL_LEFT = 0.925
+# abnormal conditions used for recording / training; deployment is always the
+# normal condition above, so each arm has to "forget" the abnormal dynamics.
+TRAIN_SCENARIOS = {
+    # one side keeps 92.5% of the commanded wheel speed
+    "bad_wheel": dict(delay_window=1, bad_wheel=True, wheel_left=0.925, wheel_right=1.0),
+    # 100 ms communication delay == 2 control steps at dt = 0.05 s
+    "delay": dict(delay_window=2, bad_wheel=False, wheel_left=0.975, wheel_right=1.0),
+}
 # normal condition used for deployment
 TEST_SCENARIO = dict(delay_window=1, bad_wheel=False, wheel_left=0.975, wheel_right=1.0)
 
@@ -87,7 +98,7 @@ def arms(rules=RULES, expand_rules=("vfe",)) -> list[dict]:
 
 
 def run_round(arm, rule, incremental, rnd, noise, track, data_path, n_data,
-              params, prefix):
+              params, prefix, window_size=0, log_tag=None):
     cfg = Config.from_yaml(BASE_CONFIG)
     for key, value in TEST_SCENARIO.items():
         setattr(cfg.sim, key, value)
@@ -96,13 +107,15 @@ def run_round(arm, rule, incremental, rnd, noise, track, data_path, n_data,
     cfg.mpc.max_input = [1.0, 1.5]
     cfg.mpc.record_data = False
     cfg.mpc.print_time = False
-    cfg.mpc.log_path = f"{OUT_DIR}/rr_{arm}_{'n' if noise else 'nn'}_{rnd}.txt"
+    stem = log_tag or arm
+    cfg.mpc.log_path = f"{OUT_DIR}/rr_{stem}_{'n' if noise else 'nn'}_{rnd}.txt"
 
     cfg.gaussian.gpr_method = 0
     cfg.gaussian.update_mu_su = rnd > 0        # round 0: no online update
     cfg.gaussian.add_mu_su = incremental and rnd > 0
     cfg.gaussian.update_method = rule
     cfg.gaussian.lambda_ = 1.0
+    cfg.gaussian.window_size = window_size
     cfg.gaussian.path = data_path
     cfg.gaussian.total_data_number = n_data
     cfg.gaussian.params = params
@@ -140,12 +153,19 @@ def main() -> None:
     ap.add_argument("--rounds", type=int, default=10)
     ap.add_argument("--restarts", type=int, default=2)
     ap.add_argument("--tag", default=None,
-                    help="artifact prefix (default: rr_<params>)")
+                    help="artifact prefix (default: rr_<params>_<train-scenario>)")
     ap.add_argument("--params", choices=["default", "trained"], default="default",
                     help="hyper-parameters of the online model: the uninformed unit "
                          "prior of the 4.6.2.3 'default' class (default), or the "
                          "GPy-fitted ones (trained)")
+    ap.add_argument("--train-scenario", choices=list(TRAIN_SCENARIOS),
+                    default="bad_wheel",
+                    help="abnormal condition used for recording and training; "
+                         "deployment is always the normal condition")
     ap.add_argument("--rules", nargs="*", default=list(RULES), choices=list(RULES))
+    ap.add_argument("--window-size", type=int, default=0,
+                    help="buffer length of the 'window' rule (0 = keep the whole "
+                         "training set and rotate one row per step)")
     ap.add_argument("--no-noise", action="store_true",
                     help="disable process noise for recording, training and deployment")
     ap.add_argument("--only-noise", action="store_true",
@@ -155,9 +175,10 @@ def main() -> None:
                     help="rules that also get an 'incremental' arm (default: vfe only)")
     args = ap.parse_args()
 
-    tag = args.tag or f"rr_{args.params}"
+    tag = args.tag or f"rr_{args.params}_{args.train_scenario}"
     os.makedirs(OUT_DIR, exist_ok=True)
     track = Trajectory(TRACK)
+    train_spec = TRAIN_SCENARIOS[args.train_scenario]
 
     noise_levels = [False] if args.no_noise else [True, False]
     if args.only_noise:
@@ -172,8 +193,9 @@ def main() -> None:
             level = "n" if noise else "nn"
             train_tag = f"{tag}_train_{level}"
             print(f"\n=== noise={noise}: recording + training ({train_tag}) ===", flush=True)
-            raw = record_nominal("bad_wheel", train_tag, track,
-                                 wheel_left=TRAIN_WHEEL_LEFT, add_noise=noise)
+            raw = record_nominal(args.train_scenario, train_tag, track,
+                                 wheel_left=train_spec.get("wheel_left"),
+                                 add_noise=noise)
             data_path, n_data, fitted = train_from_record(
                 raw, train_tag, 40, 3, 0, args.restarts
             )
@@ -191,7 +213,9 @@ def main() -> None:
                     try:
                         row = run_round(spec["arm"], spec["rule"], spec["incremental"],
                                         rnd, noise, track, data_path, n_data,
-                                        params, prefix)
+                                        params, prefix,
+                                        window_size=args.window_size,
+                                        log_tag=f"{tag}_{spec['arm']}")
                     except Exception as exc:
                         print(f"    FAILED: {type(exc).__name__}: {exc}", flush=True)
                         continue
