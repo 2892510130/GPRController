@@ -94,6 +94,7 @@ python -m play.pipeline_sweep --scenario bad_wheel --tag bad_wheel925 \
   - 当前 `GaussianModel` 按 `input_window*4` 构造特征，`gap>0` 会让训练特征变成
     `4*(window-gap)`、与控制器不一致；除非同时改控制器 `input_window`，否则保持 `--gap 0`。
 - `--wheel-left`：覆盖 bad_wheel 的 η_L（`SCENARIOS` 默认 0.975；论文基线需显式 0.925）
+- `--no-noise`：录制与消融都关闭仿真过程噪声，得到完全确定性的流水线（同一种子重跑结果一致）
 
 产物：
 
@@ -145,11 +146,19 @@ nominal / frozen / osvgp / osvgp_add / first / bijl / agp_window / agp
 ```bash
 python -m play.compare_updates --scenario delay --params-tag delay3 --repeats 3
 python -m play.compare_updates --scenario bad_wheel --params-tag bad_wheel925 --repeats 3
+
+# 关闭仿真噪声：种子不再起作用，每个配置只有一次确定性结果
+python -m play.compare_updates --scenario delay --params-tag delay3 --no-noise --repeats 1
 ```
 
-参数：`--scenario`、`--params-tag`、`--variants`、`--repeats`。
+参数：`--scenario`、`--params-tag`、`--variants`、`--repeats`、`--no-noise`。
 
-产物：`log/sweep/updates_<scenario>.csv`、`log/sweep/upd_<scenario>_<variant>_<seed>.txt`。
+> `--no-noise` 只关闭**仿真过程噪声**，训练数据仍是原来那份（带噪录制）。
+> 若要让训练数据也干净，需先用 `pipeline_sweep --no-noise` 重新录制/训练，
+> 再用新的 `--params-tag` 跑本脚本。
+
+产物：`log/sweep/updates_<scenario>.csv`、`log/sweep/upd_<scenario>_<variant>_<seed>.txt`；
+加 `--no-noise` 时后缀为 `updates_<scenario>_nonoise.csv` 与 `..._<seed>_nonoise.txt`。
 
 更新规则（`gaussian.update_method`）：
 
@@ -159,6 +168,46 @@ python -m play.compare_updates --scenario bad_wheel --params-tag bad_wheel925 --
 | `bijl` | Bijl & van Wingerden 的非变分 FITC 秩一更新 |
 | `window` | `add_new_data` + `remove_data(1)` 的定长滑窗 |
 | `agp` | 遗忘更新 + 按边际贡献加/删诱导点（预算 `2 × inducing_data_number`） |
+
+#### 无噪声对照（种子失效）
+
+关闭仿真噪声后闭环完全确定，同一种子重复运行结果**逐位相同**，因此每格只有一个数，
+不再有 `±` 标准差；3 次重复也就失去意义。这组对照用来判断“哪种规则更好”的排序
+是否依赖噪声平均效应。两种口径：
+
+| 口径 | 录制/训练 | 部署 | 命令 |
+| --- | --- | --- | --- |
+| A：仅部署去噪 | 原带噪模型（`delay3` / `bad_wheel925`） | `--no-noise` | `compare_updates ... --no-noise` |
+| B：全流程去噪 | `pipeline_sweep --no-noise` 重新训练 | `--no-noise` | 先 `pipeline_sweep --tag X_nonoise --no-noise`，再 `compare_updates --params-tag X_nonoise --no-noise` |
+
+`mean|d|`（mm），单次确定性运行：
+
+| 配置 | A: delay | A: bad_wheel | B: delay | B: bad_wheel |
+| --- | --- | --- | --- | --- |
+| `nominal` | 42.48（发散） | 30.26 | 42.48（发散） | 30.26 |
+| `frozen` | 1.78 | 2.60 | 1.29 | 1.37 |
+| `osvgp` | **1.24** | **1.34** | 1.05 | **1.26** |
+| `osvgp_add` | 1.24 | 1.34 | 1.05 | 1.26 |
+| `first` | 1.64 | 1.41 | **0.76** | 1.66 |
+| `bijl` | 1.33 | 2.63 | 1.70 | **81.36（发散）** |
+| `agp_window` | 1.79 | 1.42 | 1.01 | 1.35 |
+| `agp` | 1.47 | 1.64 | 1.29 | 1.27 |
+
+读法与注意：
+
+- 去噪后 `bijl` 不再占优：口径 A 的延迟工况从 1.13 退到 1.33，口径 B 进一步退到 1.70；
+  口径 B 的驱动力不足工况直接在 136 步发散（`lat_error = 0.512`）。
+- `osvgp` 在四个格子里都保持在 1.05–1.34 mm，是唯一始终稳定且处于前列的规则。
+- 口径 B 下 `first`（0.76 mm）在延迟工况最好，但在驱动力不足工况反而不如 `osvgp`（1.66 vs 1.26），
+  说明一阶近似的收益依赖失配类型，不是普遍优势。
+- 这些差值已降到亚毫米量级，单次确定性运行**无法**给出显著性；只能作为“排序是否稳健”的参考，
+  不能替代带噪的多次重复。`bijl` 的发散应单独看待，见下条。
+
+> `bijl` 在口径 B 的驱动力不足工况发散是可复现的数值问题：该更新是非变分的 FITC 矩匹配，
+> 每步除以逐点条件方差 `Ktt_diag - Qtt_diag + variance`，而该模型训练出的噪声方差接近 0
+> （`~1e-20`），一旦查询点落在诱导点附近，`1/diag` 会被放大，均值随之冲出可行域。
+> 变分递推（`vfe`）带有正则化，未出现该现象。结论：Bijl 规则在无噪声、极低似然噪声的
+> 模型上不稳健，使用前应加数值保护（方差下限/更新裁剪）。
 
 ### 2.4 跨域：`make_mirror_track.py` + `cross_domain.py`
 

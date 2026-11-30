@@ -1,6 +1,6 @@
 """Closed-loop comparison of the online update rules.
 
-Seven configurations share the same trained per-scenario GP model:
+Eight configurations share the same trained per-scenario GP model:
 
     nominal      nominal MPC (no GP)
     frozen       zero-order GP-MPC, posterior fixed after training
@@ -8,12 +8,16 @@ Seven configurations share the same trained per-scenario GP model:
     osvgp_add    osvgp + threshold-triggered inducing-point expansion
     first        first-order GP-MPC, osvgp_add rule
     bijl         zero-order GP-MPC, non-variational FITC rank-one update
-    agp          zero-order GP-MPC, fixed-length sliding window of training
-                 data with the posterior recomputed every step
+    agp_window   zero-order GP-MPC, fixed-length sliding window
+    agp          zero-order GP-MPC, forgetting + marginal-contribution add/prune
 
 Usage::
 
     python -m play.compare_updates --scenario delay --params-tag delay3 --repeats 3
+    python -m play.compare_updates --scenario delay --params-tag delay3 --no-noise
+
+``--no-noise`` disables the process noise injected by the simulator; with fixed
+trained parameters the run is deterministic, so the seed has no effect.
 """
 
 from __future__ import annotations
@@ -69,15 +73,18 @@ def read_params(tag: str) -> tuple[str, int, list]:
     return data_path, n, params
 
 
-def run_variant(scenario, variant, seed, track, data_path, n_data, params):
+def run_variant(scenario, variant, seed, track, data_path, n_data, params,
+                add_noise: bool = True):
     cfg = Config.from_yaml(BASE_CONFIG)
     for key, value in SCENARIOS[scenario].items():
         setattr(cfg.sim, key, value)
+    cfg.sim.add_noise = add_noise
     cfg.mpc.R = np.diag([0.1, 0.1])
     cfg.mpc.max_input = [1.0, 1.5]
     cfg.mpc.record_data = False
     cfg.mpc.print_time = False
-    cfg.mpc.log_path = f"{OUT_DIR}/upd_{scenario}_{variant}_{seed}.txt"
+    suffix = "" if add_noise else "_nonoise"
+    cfg.mpc.log_path = f"{OUT_DIR}/upd_{scenario}_{variant}_{seed}{suffix}.txt"
 
     gpr_method, update_mu_su, add_mu_su, update_method, lambda_ = VARIANTS[variant]
     cfg.gaussian.gpr_method = gpr_method
@@ -122,21 +129,26 @@ def main() -> None:
     ap.add_argument("--params-tag", required=True)
     ap.add_argument("--variants", nargs="*", default=list(VARIANTS))
     ap.add_argument("--repeats", type=int, default=1)
+    ap.add_argument("--no-noise", action="store_true",
+                    help="disable simulator process noise; with fixed params the run is deterministic")
     args = ap.parse_args()
 
     data_path, n_data, params = read_params(args.params_tag)
     track = Trajectory(TRACK_CONFIG)
     os.makedirs(OUT_DIR, exist_ok=True)
 
-    csv_path = os.path.join(OUT_DIR, f"updates_{args.scenario}.csv")
+    add_noise = not args.no_noise
+    suffix = "" if add_noise else "_nonoise"
+    csv_path = os.path.join(OUT_DIR, f"updates_{args.scenario}{suffix}.csv")
     with open(csv_path, "w", newline="", encoding="utf-8") as fh:
         writer = csv.DictWriter(fh, fieldnames=FIELDS)
         writer.writeheader()
         for variant in args.variants:
             for rep in range(args.repeats):
-                print(f"[{variant} seed={rep}]", flush=True)
+                print(f"[{variant} seed={rep} noise={add_noise}]", flush=True)
                 row = run_variant(args.scenario, variant, rep, track,
-                                  data_path, n_data, params)
+                                  data_path, n_data, params,
+                                  add_noise=add_noise)
                 writer.writerow(row)
                 fh.flush()
                 print("    mean|lat|={:.5f} max|lat|={:.5f} mean|head|={:.5f} "

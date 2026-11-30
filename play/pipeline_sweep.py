@@ -15,6 +15,10 @@ Usage (from the repository root)::
 
     python -m play.pipeline_sweep --scenario delay   --tag delay
     python -m play.pipeline_sweep --scenario bad_wheel --tag bad_wheel --restarts 3
+    python -m play.pipeline_sweep --scenario delay --tag delay_clean --no-noise
+
+``--no-noise`` disables the simulator process noise for both the recording run
+and the closed-loop ablation, giving a deterministic, noise-free pipeline.
 """
 
 from __future__ import annotations
@@ -61,12 +65,14 @@ FIELDS = [
 ]
 
 
-def make_config(scenario: str, window: int = 3, wheel_left: float | None = None) -> Config:
+def make_config(scenario: str, window: int = 3, wheel_left: float | None = None,
+                add_noise: bool = True) -> Config:
     cfg = Config.from_yaml(BASE_CONFIG)
     for key, value in SCENARIOS[scenario].items():
         setattr(cfg.sim, key, value)
     if wheel_left is not None:
         cfg.sim.wheel_left = wheel_left
+    cfg.sim.add_noise = add_noise
     # match section 4.6.2.1: R = diag(0.1, 0.1), |a| <= 1, |delta| <= 1.5
     cfg.mpc.R = np.diag([0.1, 0.1])
     cfg.mpc.max_input = [1.0, 1.5]
@@ -76,11 +82,13 @@ def make_config(scenario: str, window: int = 3, wheel_left: float | None = None)
     return cfg
 
 
-def record_nominal(scenario: str, tag: str, track: Trajectory, wheel_left: float | None = None) -> str:
+def record_nominal(scenario: str, tag: str, track: Trajectory,
+                   wheel_left: float | None = None,
+                   add_noise: bool = True) -> str:
     """Run the nominal controller and dump (residual, v, w, a, delta) per step."""
     os.makedirs(REC_DIR, exist_ok=True)
     raw = f"{REC_DIR}/{tag}.txt"
-    cfg = make_config(scenario, wheel_left=wheel_left)
+    cfg = make_config(scenario, wheel_left=wheel_left, add_noise=add_noise)
     cfg.gaussian.gpr_method = -1
     cfg.mpc.record_data = True
     cfg.mpc.record_data_path = raw
@@ -144,8 +152,9 @@ def train_from_record(raw: str, tag: str, n_inducing: int, window: int,
 
 def run_variant(scenario: str, variant: str, seed: int, track: Trajectory,
                 data_path: str, n_data: int, params: list,
-                wheel_left: float | None = None) -> dict:
-    cfg = make_config(scenario, wheel_left=wheel_left)
+                wheel_left: float | None = None,
+                add_noise: bool = True) -> dict:
+    cfg = make_config(scenario, wheel_left=wheel_left, add_noise=add_noise)
     gpr_method, update_mu_su, add_mu_su = VARIANTS[variant]
     cfg.gaussian.gpr_method = gpr_method
     cfg.gaussian.update_mu_su = update_mu_su
@@ -195,13 +204,17 @@ def main() -> None:
     ap.add_argument("--wheel-left", type=float, default=None)
     ap.add_argument("--repeats", type=int, default=1)
     ap.add_argument("--variants", nargs="*", default=list(VARIANTS))
+    ap.add_argument("--no-noise", action="store_true",
+                    help="disable process noise for recording and ablation (deterministic pipeline)")
     args = ap.parse_args()
 
     tag = args.tag or args.scenario
     os.makedirs(OUT_DIR, exist_ok=True)
     track = Trajectory(TRACK_CONFIG)
+    add_noise = not args.no_noise
 
-    raw = record_nominal(args.scenario, tag, track, args.wheel_left)
+    raw = record_nominal(args.scenario, tag, track, args.wheel_left,
+                         add_noise=add_noise)
     data_path, n_data, params = train_from_record(
         raw, tag, args.n_inducing, args.window, args.gap, args.restarts
     )
@@ -216,7 +229,7 @@ def main() -> None:
                 print(f"[ablate] {variant} seed={seed} ...", flush=True)
                 row = run_variant(
                     args.scenario, variant, seed, track, data_path, n_data, params,
-                    args.wheel_left,
+                    args.wheel_left, add_noise=add_noise,
                 )
                 writer.writerow(row)
                 fh.flush()
