@@ -9,6 +9,7 @@ Three settings from section 3.5 of the thesis (see tables 3.3-3.5):
 
 Methods implemented with the classes of this repository:
 
+``standard`` exact GPy GP, no online update (the baseline of tables 3.3--3.5)
 ``osvgp``   SparseFITCGP.update            (rank-one variational update)
 ``bijl``    SparseFITCGP.update_mu_su_bijl (non-variational FITC update)
 ``agp``     SparseFITCGP.add_new_data/remove_data with lambda = 0.99
@@ -37,6 +38,7 @@ import time
 
 import numpy as np
 from GPy.kern import RBF
+from GPy.models import GPRegression
 
 from model.gp_model import SparseFITCGP
 from utils import GaussianConfig
@@ -87,6 +89,12 @@ def run_method(case: str, method: str, incremental: bool):
     kernel = RBF(input_dim=1, variance=1.0, lengthscale=1.0)
     opts = make_opts()
 
+    if method == "standard":
+        # Exact (non-sparse) GP baseline: fixed kernel, likelihood variance sigma^2.
+        gp = GPRegression(x, y, kernel, noise_var=NOISE_STD ** 2)
+        mu, var = gp.predict(x_update)
+        return metrics(mu, var, y_update), 0.0
+
     gp = SparseFITCGP(kernel, opts)
     gp.fit(x, y, u_idx, NOISE_STD ** 2, lambda_=0.99 if method == "agp" else 1.0)
 
@@ -117,7 +125,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--cases", nargs="*", default=["same", "cross"])
     ap.add_argument("--methods", nargs="*",
-                    default=["osvgp", "bijl", "agp"])
+                    default=["standard", "osvgp", "bijl", "agp"])
     ap.add_argument("--repeats", type=int, default=1)
     ap.add_argument("--incremental", action="store_true")
     args = ap.parse_args()

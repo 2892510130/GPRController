@@ -101,7 +101,8 @@ def arms(names=None, expand=True, only_add=False) -> list[dict]:
 
 
 def run_round(arm, rule, incremental, rnd, noise, track, track_path, data_path,
-              n_data, params, prefix, window_size=0, log_tag=None):
+              n_data, params, prefix, window_size=0, log_tag=None,
+              inducing_cap=3.0):
     cfg = Config.from_yaml(BASE_CONFIG)
     for key, value in TEST_SCENARIO.items():
         setattr(cfg.sim, key, value)
@@ -119,6 +120,7 @@ def run_round(arm, rule, incremental, rnd, noise, track, track_path, data_path,
     cfg.gaussian.update_method = rule
     cfg.gaussian.lambda_ = 0.99 if rule == "window" else 1.0
     cfg.gaussian.window_size = window_size
+    cfg.gaussian.inducing_cap_ratio = inducing_cap
     cfg.gaussian.path = data_path
     cfg.gaussian.total_data_number = n_data
     cfg.gaussian.params = params
@@ -194,6 +196,9 @@ def main() -> None:
                          "changing the inducing-point cap)")
     ap.add_argument("--window-size", type=int, default=0,
                     help="buffer length of the agp rule (0 = keep the whole training set)")
+    ap.add_argument("--inducing-cap", type=float, default=3.0,
+                    help="expansion cap as a multiple of inducing_data_number "
+                         "(the thesis 4.6.2.3 experiment used 10)")
     ap.add_argument("--no-noise", action="store_true",
                     help="disable process noise for recording, training and deployment")
     args = ap.parse_args()
@@ -238,6 +243,7 @@ def main() -> None:
                                 noise, track, TRACKS[track_name], data_path, n_data,
                                 params, prefix, window_size=args.window_size,
                                 log_tag=f"{tag}_{scenario}_{track_name}_{spec['arm']}",
+                                inducing_cap=args.inducing_cap,
                             )
                         except Exception as exc:
                             print(f"    FAILED: {type(exc).__name__}: {exc}", flush=True)

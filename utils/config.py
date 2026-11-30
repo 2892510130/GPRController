@@ -84,6 +84,10 @@ class GaussianConfig:
     # model was trained on and only rotates one row per step (FIFO); a positive
     # value trims the buffer to that many rows, giving a true short sliding window.
     window_size:          int = 0
+    # Cap of the threshold-triggered inducing-point expansion, as a multiple of
+    # inducing_data_number. The thesis experiments used 10; the six-rule sweep
+    # uses 3, so both are reproducible from the same code.
+    inducing_cap_ratio:   float = 10.0
 
     @classmethod
     def from_yaml(cls, file_path: str):

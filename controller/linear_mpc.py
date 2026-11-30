@@ -585,8 +585,9 @@ class LinearMPC:
             # One shared expansion rule for every update method: add when the
             # new point lies outside the inducing subspace, never prune (pruning
             # would require a full refit, which does not fit the control budget).
-            # The cap is 3 x the initial inducing count.
-            budget = 3 * self.gaussian_dict.inducing_data_number
+            # The cap is a multiple of the initial inducing count.
+            cap_ratio = float(getattr(self.gaussian_dict, "inducing_cap_ratio", 10.0))
+            budget = int(round(cap_ratio * self.gaussian_dict.inducing_data_number))
             for gp in self.model.gaussian_model.gps:
                 if self._should_add_inducing(gp, budget):
                     gp.add_new_inducing(self.gpr_input.copy())
