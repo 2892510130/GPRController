@@ -1,0 +1,175 @@
+"""Round-based comparison of the online update rules (section 4.6.2.3 protocol).
+
+Twelve arms: 3 update rules x {non-incremental, incremental} x {noise, no noise}.
+
+Each arm runs ``--rounds`` control episodes under the *normal* condition, after
+being trained on data recorded under the *wheel-fault* condition:
+
+* round 0  fits the model from the recording and performs **no** online update
+  (the "wrong prior" baseline);
+* round r >= 1 loads the model saved at the end of round r-1 and keeps updating.
+
+Rules (``gaussian.update_method``)::
+
+    vfe      rank-one variational / Kalman update (the OSVGP recursion of this work)
+    bijl     non-variational FITC moment-matching update (Bijl & van Wingerden)
+    window   fixed-length sliding window, posterior rebuilt every step (ASGP)
+
+``incremental`` toggles ``gaussian.add_mu_su`` (threshold-triggered inducing-point
+expansion); for ``vfe`` it is the "update + add" configuration of the thesis.
+
+Usage::
+
+    python -m play.rule_rounds --rounds 10
+    python -m play.rule_rounds --rounds 10 --no-noise   # deterministic, seed-free
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import os
+import time
+
+import numpy as np
+
+from controller import MPCList
+from play.mpc_closed_loop import SimulationRunner
+from play.pipeline_sweep import record_nominal, train_from_record
+from trajectory import Trajectory
+from utils import Config
+
+BASE_CONFIG = "config/mpc/linear_mpc_frenet.yaml"
+TRACK = "config/track/full_track_opt.yaml"
+OUT_DIR = "log/sweep"
+
+# abnormal condition used for recording / training
+TRAIN_WHEEL_LEFT = 0.925
+# normal condition used for deployment
+TEST_SCENARIO = dict(delay_window=1, bad_wheel=False, wheel_left=0.975, wheel_right=1.0)
+
+RULES = ("vfe", "bijl", "window")
+
+FIELDS = ["arm", "rule", "incremental", "noise", "round", "steps", "terminated",
+          "mean_lat", "max_lat", "mean_head", "max_head", "m_final", "ms_per_step"]
+
+
+def arms() -> list[dict]:
+    out = []
+    for rule in RULES:
+        for incremental in (False, True):
+            arm = f"{rule}-{'inc' if incremental else 'noninc'}"
+            out.append(dict(arm=arm, rule=rule, incremental=incremental))
+    return out
+
+
+def run_round(arm, rule, incremental, rnd, noise, track, data_path, n_data,
+              params, prefix):
+    cfg = Config.from_yaml(BASE_CONFIG)
+    for key, value in TEST_SCENARIO.items():
+        setattr(cfg.sim, key, value)
+    cfg.sim.add_noise = noise
+    cfg.mpc.R = np.diag([0.1, 0.1])
+    cfg.mpc.max_input = [1.0, 1.5]
+    cfg.mpc.record_data = False
+    cfg.mpc.print_time = False
+    cfg.mpc.log_path = f"{OUT_DIR}/rr_{arm}_{'n' if noise else 'nn'}_{rnd}.txt"
+
+    cfg.gaussian.gpr_method = 0
+    cfg.gaussian.update_mu_su = rnd > 0        # round 0: no online update
+    cfg.gaussian.add_mu_su = incremental and rnd > 0
+    cfg.gaussian.update_method = rule
+    cfg.gaussian.lambda_ = 1.0
+    cfg.gaussian.path = data_path
+    cfg.gaussian.total_data_number = n_data
+    cfg.gaussian.params = params
+    cfg.gaussian.read_model = rnd > 0          # round 0: fit, later: read
+    cfg.gaussian.save_path = prefix
+    cfg.gaussian.load_path = prefix
+    np.random.seed(0)
+
+    t0 = time.perf_counter()
+    mpc = MPCList[cfg.mpc.mpc_name](cfg, track.path, track.speed_profile)
+    runner = SimulationRunner(mpc, cfg)
+    runner.run_full_simulation()
+    sim_s = time.perf_counter() - t0
+    mpc.save_model()
+    mpc.logger.close_log()
+
+    err = np.abs(np.asarray(runner.state, dtype=float))
+    steps = int(err.shape[0])
+    try:
+        m_final = "/".join(str(gp.M) for gp in mpc.model.gaussian_model.gps)
+    except Exception:
+        m_final = "-"
+    return dict(
+        arm=arm, rule=rule, incremental=int(incremental),
+        noise=int(noise), round=rnd, steps=steps,
+        terminated=bool(getattr(runner, "simulation_finished", False)),
+        mean_lat=float(err[:, 0].mean()), max_lat=float(err[:, 0].max()),
+        mean_head=float(err[:, 1].mean()), max_head=float(err[:, 1].max()),
+        m_final=m_final, ms_per_step=round(1000.0 * sim_s / max(steps, 1), 2),
+    )
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--rounds", type=int, default=10)
+    ap.add_argument("--restarts", type=int, default=2)
+    ap.add_argument("--tag", default="rr")
+    ap.add_argument("--rules", nargs="*", default=list(RULES), choices=list(RULES))
+    ap.add_argument("--no-noise", action="store_true",
+                    help="disable process noise for recording, training and deployment")
+    ap.add_argument("--only-noise", action="store_true",
+                    help="run only the noisy half (skip the noise-free half)")
+    args = ap.parse_args()
+
+    os.makedirs(OUT_DIR, exist_ok=True)
+    track = Trajectory(TRACK)
+
+    noise_levels = [False] if args.no_noise else [True, False]
+    if args.only_noise:
+        noise_levels = [True]
+
+    csv_path = os.path.join(OUT_DIR, f"{args.tag}_rounds.csv")
+    with open(csv_path, "w", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(fh, fieldnames=FIELDS)
+        writer.writeheader()
+
+        for noise in noise_levels:
+            level = "n" if noise else "nn"
+            train_tag = f"{args.tag}_train_{level}"
+            print(f"\n=== noise={noise}: recording + training ({train_tag}) ===", flush=True)
+            raw = record_nominal("bad_wheel", train_tag, track,
+                                 wheel_left=TRAIN_WHEEL_LEFT, add_noise=noise)
+            data_path, n_data, params = train_from_record(
+                raw, train_tag, 40, 3, 0, args.restarts
+            )
+
+            for spec in arms():
+                if spec["rule"] not in args.rules:
+                    continue
+                prefix = f"log/save_{args.tag}_{level}_{spec['arm']}"
+                for rnd in range(args.rounds):
+                    label = f"{spec['arm']} noise={noise} round={rnd}"
+                    print(f"[{label}]", flush=True)
+                    try:
+                        row = run_round(spec["arm"], spec["rule"], spec["incremental"],
+                                        rnd, noise, track, data_path, n_data,
+                                        params, prefix)
+                    except Exception as exc:
+                        print(f"    FAILED: {type(exc).__name__}: {exc}", flush=True)
+                        continue
+                    writer.writerow(row)
+                    fh.flush()
+                    print("    mean|lat|={:.5f} max|lat|={:.5f} mean|head|={:.5f} "
+                          "steps={} M={} {:.1f} ms/step".format(
+                              row["mean_lat"], row["max_lat"], row["mean_head"],
+                              row["steps"], row["m_final"], row["ms_per_step"]),
+                          flush=True)
+
+    print(f"\nresults -> {csv_path}")
+
+
+if __name__ == "__main__":
+    main()

@@ -33,6 +33,7 @@ python -c "import numpy, casadi, GPy; print('deps ok')"
 | `play/compare_updates.py` | 8 种在线更新规则对比 | 4.6.2 在线更新 | `log/sweep/updates_<scenario>.csv` |
 | `play/cross_domain.py` | 在赛道 A 训练、赛道 B（镜像）部署 | 跨域实验 | `log/sweep/<tag>_<scenario>.csv`、`cross_train_params.txt` |
 | `play/unlearn_rounds.py` | 故障工况训练 → 正常工况多轮部署/遗忘 | 4.6.2.3 | `log/sweep/<tag>_rounds.csv`（默认 `ul_rounds.csv`）、`online_learning_rounds.pdf` 等 |
+| `play/rule_rounds.py` | 3 种更新规则 × 增量/非增量 × 有/无噪声，各 10 轮 | 4.6.2.3 + 更新规则对比 | `log/sweep/<tag>_rounds.csv`（默认 `rr_rounds.csv`） |
 | `play/aware_sweep.py` | 方差感知权重扫描（延迟工况，噪声开/关） | 表 4.4 | `log/sweep/aware_sweep.csv` |
 | `play/aware_scenarios.py` | 方差感知权重在跨域/错误先验场景下的扫描 | 4.6.2 应力场景 | `log/sweep/aware_<case>.csv` |
 | `play/dump_trajectories.py` | 重放指定工况并导出轨迹 npz | 4.6.2 插图 | `log/sweep/traj/*.npz` |
@@ -271,7 +272,59 @@ log/save_<tag>_<class>_0.npy / _1.npy   （每轮覆盖，用于下一轮加载�
 
 > 默认 `--tag ul`，所以是 `log/sweep/ul_rounds.csv` 和 `log/save_ul_<class>_{0,1}.npy`。
 
-### 2.6 方差感知权重
+### 2.6 规则 × 增量 × 噪声的多轮对比：`rule_rounds.py`
+
+把 4.6.2.3 的轮次协议与“不同更新规则”对比合在一起，共 **12 条 arm**：
+
+```text
+3 种规则 × {非增量, 增量} × {有噪声, 无噪声} = 12
+规则：vfe(OSVGP) / bijl(矩匹配) / window(ASGP 滑窗)
+```
+
+轮次协议与 2.5 相同：在异常工况（`bad_wheel, η_L=0.925`）录制并训练，
+然后在**正常工况**连续跑 `--rounds` 轮；第 0 轮现场 fit 且不做在线更新，
+第 r≥1 轮读取上一轮保存的模型继续更新。`增量` 对应 `gaussian.add_mu_su`。
+
+```bash
+# 12 条 arm，各 10 轮（有噪声 + 无噪声都跑）
+python -m play.rule_rounds --rounds 10
+
+# 只跑无噪声（确定性，种子失效）
+python -m play.rule_rounds --rounds 10 --no-noise
+
+# 只跑有噪声
+python -m play.rule_rounds --rounds 10 --only-noise
+
+# 只跑指定规则
+python -m play.rule_rounds --rounds 10 --rules vfe bijl
+```
+
+参数：`--rounds`（默认 10）、`--restarts`（默认 2）、`--tag`（默认 `rr`）、
+`--rules`、`--no-noise`、`--only-noise`。
+
+产物：
+
+```text
+log/sweep/<tag>_rounds.csv              # 每 (arm × 轮次) 一行
+log/sweep/<tag>_train_n_params.txt      # 有噪声训练的超参数
+log/sweep/<tag>_train_nn_params.txt     # 无噪声训练的超参数
+log/sweep/rr_<arm>_<n|nn>_<round>.txt   # 每轮的控制器日志
+log/save_<tag>_<n|nn>_<arm>_0.npy / _1.npy
+```
+
+CSV 字段：`arm, rule, incremental, noise, round, steps, terminated, mean_lat,
+max_lat, mean_head, max_head, m_final, ms_per_step`。
+
+注意：
+
+- 有噪声与无噪声各自重新**录制 + 训练**（`<tag>_train_n/nn`），所以两组不是同一个初始模型；
+- 无噪声时每条 arm 完全确定，轮次之间的差异只来自在线更新本身；
+- 第 0 轮在同一个噪声档内对所有 arm 都相同（不更新、不扩点），可作为一致性检查；
+- `window`（滑窗）每步需要 Cholesky 状态，而“增量”里的 `add_new_inducing_quick`
+  会故意让它失效；控制器在 `window`/`agp` 分支会先 `sync_cholesky()` 再更新，
+  否则第 2 步就会抛 `RuntimeError`（见 9.13）。
+
+### 2.7 方差感知权重
 
 #### `aware_sweep.py`（表 4.4，延迟工况）
 
@@ -299,7 +352,7 @@ python -m play.aware_scenarios --case unlearn0
 
 产物：`log/sweep/aware_<case>.csv`、`log/sweep/aws_<case>_<lam>.txt`。
 
-### 2.7 轨迹、图与残差精度
+### 2.8 轨迹、图与残差精度
 
 #### `dump_trajectories.py`
 
@@ -578,3 +631,11 @@ python -m play._agg2
 11. **Seeds**：脚本用 `np.random.seed(seed)`；`pipeline_sweep` 的录制固定 seed=0。
 12. **训练特征与在线特征顺序必须一致**：训练用 `get_pre_processed_data`（newest-first），
     控制器日志的 `GPR Input` 也是同一顺序。
+13. **滑窗/AGP 规则与“增量”不能裸配**：`add_new_inducing_quick` 会把
+    `cholesky_valid` 置为 `False`（只维护 `mu/Su`），而 `window` 的
+    `add_new_data`/`remove_data` 与 `agp` 的 `contributions()` 都要求 Cholesky 状态，
+    直接调用会抛 `RuntimeError`。`LinearMPC.update_gp_model` 现在会在这两种方法前
+    先 `sync_cholesky()`，因此可以正常跑；但这意味着**增量 + 滑窗**每步可能触发一次
+    矩阵重建，耗时随 `M` 增长，读 `ms_per_step` 时要注意。
+14. **`rule_rounds` 的有/无噪声两组各自重新训练**，不是同一个初始模型；
+    跨噪声档直接比较“同一条 arm”时要把这一点考虑进去。

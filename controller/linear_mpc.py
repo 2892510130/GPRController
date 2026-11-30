@@ -555,6 +555,13 @@ class LinearMPC:
         self.gpr_input[:, 3] = self.u_guess[1]
         if self.gaussian_dict.update_mu_su is True and self.first_iter is False:
             method = getattr(self.gaussian_dict, "update_method", "vfe")
+            if method in ("window", "agp"):
+                # These rules read the FITC/Cholesky state (data buffers and W),
+                # which add_new_inducing_quick() deliberately invalidates when
+                # add_mu_su is also enabled. Rebuild it once for this step.
+                for gp in self.model.gaussian_model.gps:
+                    if not getattr(gp, "cholesky_valid", True):
+                        gp.sync_cholesky()
             for gp, residual in zip(
                 self.model.gaussian_model.gps,
                 (self.delta_v_nominal, self.delta_w_nominal),
