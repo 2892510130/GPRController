@@ -1,6 +1,11 @@
 """Round-based comparison of the online update rules (section 4.6.2.3 protocol).
 
-Twelve arms: 3 update rules x {non-incremental, incremental} x {noise, no noise}.
+Default matrix: 4 configurations x {noise, no noise} = 8 arms::
+
+    vfe-noninc   rank-one variational recursion, no expansion (OSVGP)
+    vfe-inc      the same recursion plus inducing-point expansion (OSVGP + add)
+    bijl-noninc  non-variational FITC moment matching (Bijl & van Wingerden)
+    window-noninc fixed-length sliding window, posterior rebuilt every step (ASGP)
 
 Each arm runs ``--rounds`` control episodes under the *normal* condition, after
 being trained on data recorded under the *wheel-fault* condition:
@@ -9,19 +14,18 @@ being trained on data recorded under the *wheel-fault* condition:
   (the "wrong prior" baseline);
 * round r >= 1 loads the model saved at the end of round r-1 and keeps updating.
 
-Rules (``gaussian.update_method``)::
-
-    vfe      rank-one variational / Kalman update (the OSVGP recursion of this work)
-    bijl     non-variational FITC moment-matching update (Bijl & van Wingerden)
-    window   fixed-length sliding window, posterior rebuilt every step (ASGP)
-
 ``incremental`` toggles ``gaussian.add_mu_su`` (threshold-triggered inducing-point
-expansion); for ``vfe`` it is the "update + add" configuration of the thesis.
+expansion). It is mechanically independent of the update rule, but it only makes
+sense as a separate design axis for rules that do not already own an expansion
+mechanism: Bijl is a pure mu/Su recursion, and AGP (``update_method="agp"``)
+already ships its own marginal-contribution add/prune. ``--expand-rules`` adds
+incremental arms for other rules if the question is "does expansion help rule X".
 
 Usage::
 
-    python -m play.rule_rounds --rounds 10
+    python -m play.rule_rounds --rounds 10          # 8 arms
     python -m play.rule_rounds --rounds 10 --no-noise   # deterministic, seed-free
+    python -m play.rule_rounds --rounds 10 --expand-rules vfe bijl
 """
 
 from __future__ import annotations
@@ -54,12 +58,21 @@ FIELDS = ["arm", "rule", "incremental", "noise", "round", "steps", "terminated",
           "mean_lat", "max_lat", "mean_head", "max_head", "m_final", "ms_per_step"]
 
 
-def arms() -> list[dict]:
+def arms(rules=RULES, expand_rules=("vfe",)) -> list[dict]:
+    """Build the arm list.
+
+    ``add_mu_su`` is mechanically independent of the update rule, but it is only
+    a meaningful *design axis* for the rules that do not already own an
+    expansion mechanism. Bijl is a pure mu/Su recursion, and AGP already ships
+    its own marginal-contribution add/prune, so pairing them with the flag asks
+    a different question. The default therefore expands only ``vfe``, giving
+    {vfe, vfe+add, bijl, window} = 4 arms per noise level.
+    """
     out = []
-    for rule in RULES:
-        for incremental in (False, True):
-            arm = f"{rule}-{'inc' if incremental else 'noninc'}"
-            out.append(dict(arm=arm, rule=rule, incremental=incremental))
+    for rule in rules:
+        out.append(dict(arm=f"{rule}-noninc", rule=rule, incremental=False))
+        if rule in expand_rules:
+            out.append(dict(arm=f"{rule}-inc", rule=rule, incremental=True))
     return out
 
 
@@ -122,6 +135,9 @@ def main() -> None:
                     help="disable process noise for recording, training and deployment")
     ap.add_argument("--only-noise", action="store_true",
                     help="run only the noisy half (skip the noise-free half)")
+    ap.add_argument("--expand-rules", nargs="*", default=["vfe"],
+                    choices=list(RULES),
+                    help="rules that also get an 'incremental' arm (default: vfe only)")
     args = ap.parse_args()
 
     os.makedirs(OUT_DIR, exist_ok=True)
@@ -146,9 +162,7 @@ def main() -> None:
                 raw, train_tag, 40, 3, 0, args.restarts
             )
 
-            for spec in arms():
-                if spec["rule"] not in args.rules:
-                    continue
+            for spec in arms(args.rules, args.expand_rules):
                 prefix = f"log/save_{args.tag}_{level}_{spec['arm']}"
                 for rnd in range(args.rounds):
                     label = f"{spec['arm']} noise={noise} round={rnd}"

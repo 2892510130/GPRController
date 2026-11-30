@@ -274,19 +274,30 @@ log/save_<tag>_<class>_0.npy / _1.npy   （每轮覆盖，用于下一轮加载�
 
 ### 2.6 规则 × 增量 × 噪声的多轮对比：`rule_rounds.py`
 
-把 4.6.2.3 的轮次协议与“不同更新规则”对比合在一起，共 **12 条 arm**：
+把 4.6.2.3 的轮次协议与“不同更新规则”对比合在一起。默认 **4 配置 × 2 噪声 = 8 条 arm**：
 
 ```text
-3 种规则 × {非增量, 增量} × {有噪声, 无噪声} = 12
-规则：vfe(OSVGP) / bijl(矩匹配) / window(ASGP 滑窗)
+vfe-noninc     秩一变分递推（OSVGP）
+vfe-inc        OSVGP + 诱导点扩充
+bijl-noninc    Bijl 矩匹配递推
+window-noninc  ASGP 滑窗
 ```
+
+`gaussian.add_mu_su` 在实现上**与更新规则正交**（它是 `update_gp_model` 里独立的一段），
+但只有对“自身没有扩充机制”的规则才是有意义的设计轴：
+
+- `bijl` 只是 `mu/Su` 的递推，论文里也不带扩充；
+- `agp`（`update_method="agp"`）**自带**按边际贡献的加/删诱导点，再叠 `add_mu_su`
+  等于双重扩充，不是“正确的 AGP”；
+- 所以默认只给 `vfe` 生成增量臂。若确实想问“扩充能不能救 Bijl”，用
+  `--expand-rules vfe bijl` 显式打开（会变成 6 配置 = 12 条 arm）。
 
 轮次协议与 2.5 相同：在异常工况（`bad_wheel, η_L=0.925`）录制并训练，
 然后在**正常工况**连续跑 `--rounds` 轮；第 0 轮现场 fit 且不做在线更新，
-第 r≥1 轮读取上一轮保存的模型继续更新。`增量` 对应 `gaussian.add_mu_su`。
+第 r≥1 轮读取上一轮保存的模型继续更新。
 
 ```bash
-# 12 条 arm，各 10 轮（有噪声 + 无噪声都跑）
+# 默认 8 条 arm，各 10 轮（有噪声 + 无噪声都跑）
 python -m play.rule_rounds --rounds 10
 
 # 只跑无噪声（确定性，种子失效）
@@ -295,12 +306,13 @@ python -m play.rule_rounds --rounds 10 --no-noise
 # 只跑有噪声
 python -m play.rule_rounds --rounds 10 --only-noise
 
-# 只跑指定规则
+# 只跑指定规则 / 给更多规则加增量臂
 python -m play.rule_rounds --rounds 10 --rules vfe bijl
+python -m play.rule_rounds --rounds 10 --expand-rules vfe bijl
 ```
 
 参数：`--rounds`（默认 10）、`--restarts`（默认 2）、`--tag`（默认 `rr`）、
-`--rules`、`--no-noise`、`--only-noise`。
+`--rules`、`--expand-rules`（默认 `vfe`）、`--no-noise`、`--only-noise`。
 
 产物：
 
