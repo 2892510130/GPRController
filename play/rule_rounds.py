@@ -88,11 +88,12 @@ SUMMARY_FIELDS = ["train_scenario", "test_track", "arm", "mean_lat_r1_9",
                   "m_final", "ms_per_step"]
 
 
-def arms(names=None, expand=True) -> list[dict]:
+def arms(names=None, expand=True, only_add=False) -> list[dict]:
     """Build the arm list; every rule gets an expansion variant when ``expand``."""
     out = []
     for name in (names or list(RULES)):
-        out.append(dict(arm=name, rule=RULES[name], incremental=False))
+        if not only_add:
+            out.append(dict(arm=name, rule=RULES[name], incremental=False))
         if expand:
             out.append(dict(arm=f"{name}_add", rule=RULES[name], incremental=True))
     return out
@@ -187,6 +188,9 @@ def main() -> None:
     ap.add_argument("--rules", nargs="*", default=list(RULES), choices=list(RULES))
     ap.add_argument("--no-expand", action="store_true",
                     help="only run the non-expanding arms (3 instead of 6)")
+    ap.add_argument("--add-only", action="store_true",
+                    help="only run the expansion arms (used to re-measure after "
+                         "changing the inducing-point cap)")
     ap.add_argument("--window-size", type=int, default=0,
                     help="buffer length of the agp rule (0 = keep the whole training set)")
     ap.add_argument("--no-noise", action="store_true",
@@ -221,7 +225,8 @@ def main() -> None:
 
             for track_name, track in tracks.items():
                 print(f"--- deployment track={track_name} ---", flush=True)
-                for spec in arms(args.rules, expand=not args.no_expand):
+                for spec in arms(args.rules, expand=not args.no_expand,
+                                 only_add=args.add_only):
                     prefix = f"log/save_{tag}_{scenario}_{track_name}_{spec['arm']}"
                     for rnd in range(args.rounds):
                         print(f"[{scenario}/{track_name} {spec['arm']} round={rnd}]",
