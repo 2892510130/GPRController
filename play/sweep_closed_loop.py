@@ -44,7 +44,8 @@ VARIANTS = {
 }
 
 SCENARIOS = {
-    # 100 ms delay == 2 control steps at dt = 0.05 s
+    # delay_window=2 buffers the command by 1 step = 50 ms at dt = 0.05 s
+    # (delay_window=3 would be 100 ms)
     "delay": dict(delay_window=2, bad_wheel=False),
     # one side keeps 97.5% of the commanded wheel speed
     "bad_wheel": dict(delay_window=1, bad_wheel=True, wheel_left=0.975, wheel_right=1.0),

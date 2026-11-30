@@ -311,7 +311,7 @@ agp_add    AGP + 诱导点扩充
 | --- | --- | --- | --- |
 | `bad_wheel` / `same` | `η_L=0.925`，`delay=1` | 原赛道 | 单侧驱动力不足的持续偏差 |
 | `bad_wheel` / `cross` | 同上 | 镜像赛道 | 偏差 + 曲率方向翻转 |
-| `delay` / `same` | `delay_window=2`，无故障 | 原赛道 | 100 ms 延迟的补偿 |
+| `delay` / `same` | `delay_window=2`，无故障 | 原赛道 | 50 ms 延迟（缓冲 1 步）的补偿 |
 | `delay` / `cross` | 同上 | 镜像赛道 | 延迟补偿 + 曲率方向翻转 |
 
 部署一律是**正常工况**（`delay_window=1`、无故障）。默认**只跑有噪声**、每条 arm 一次
@@ -420,7 +420,7 @@ python -m play.rule_rounds --rounds 10 --rules agp --window-size 100 --tag wsw_1
 - 存在**下限**：W=50（2.5 s）时 FIFO 缓冲太小，后验不稳定，延迟工况有 5 轮直接撞上
   0.5 m 的终止判据。
 - 延迟工况在任何长度下都远差于 `vfe`，说明它缺的不是“更长的记忆”而是“结构化的历史”：
-  100 ms 延迟的补偿依赖“过去若干步指令 → 当前残差”的相关性，截断窗口会把这种相关性
+  延迟补偿依赖“过去若干步指令 → 当前残差”的相关性，截断窗口会把这种相关性
   一起丢掉。
 
 产物：
@@ -701,7 +701,7 @@ python -m play._agg2
 | --- | --- | --- |
 | `mpc.R` | `diag(0.1, 0.1)` | 脚本强制覆盖；yaml 默认 0.2 |
 | `mpc.max_input` | `[1.0, 1.5]` | 线加速度 / 角加速度上限 |
-| `sim.delay_window` | 2（delay）/ 1（bad_wheel） | 2 步 = 100 ms @ 50 ms |
+| `sim.delay_window` | 2（delay）/ 1（bad_wheel） | 实际延迟 = `delay_window - 1` 步：2 → 1 步 = 50 ms；要 100 ms 需设 3 |
 | `sim.bad_wheel` | `True, wheel_left=0.925` | 论文基线；0.975 偏差较大 |
 | `gaussian.input_window` | 3 | 12 维回归量 |
 | `gaussian.inducing_data_number` | 40 | 初始诱导点数 |

@@ -18,7 +18,7 @@ Four scenes = two abnormal training conditions x two deployment tracks::
     bad_wheel / same     model trained on the wheel-fault recording, deployed on
                          the same track under the normal condition
     bad_wheel / cross    the same model deployed on the mirrored track
-    delay / same         model trained on the 100 ms delay recording, same track
+    delay / same         model trained on the 50 ms delay recording, same track
     delay / cross        the same model deployed on the mirrored track
 
 Deployment is always the normal condition, so every arm has to forget the wrong
@@ -66,7 +66,8 @@ TRACKS = {
 TRAIN_SCENARIOS = {
     # one side keeps 92.5% of the commanded wheel speed
     "bad_wheel": dict(delay_window=1, bad_wheel=True, wheel_left=0.925, wheel_right=1.0),
-    # 100 ms communication delay == 2 control steps at dt = 0.05 s
+    # delay_window=2 buffers the command by 1 step = 50 ms at dt = 0.05 s
+    # (delay_window=3 would be 100 ms)
     "delay": dict(delay_window=2, bad_wheel=False, wheel_left=0.975, wheel_right=1.0),
 }
 # normal condition used for deployment
