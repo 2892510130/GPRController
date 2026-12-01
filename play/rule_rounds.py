@@ -76,9 +76,9 @@ ARMS = {
     "agp_add": ("window", True),
 }
 LABEL = {
-    "osvgp": "OSVGP", "osvgp_add": "OSVGP + expansion",
-    "bijl": "Bijl", "bijl_add": "Bijl + expansion",
-    "agp": "ASGP (window)", "agp_add": "ASGP + expansion",
+    "osvgp": "OSVGP", "osvgp_add": "OSVGP（扩充）",
+    "bijl": "Bijl", "bijl_add": "Bijl（扩充）",
+    "agp": "ASGP（滑动窗口）", "agp_add": "ASGP（滑动窗口，扩充）",
 }
 STYLE = {
     "osvgp": dict(color="#1f77b4", ls="-", marker="o"),
@@ -190,15 +190,16 @@ def plot(rows, param_name, plan, path):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    plt.rcParams.update({"font.size": 8, "axes.linewidth": 0.8,
+    plt.rcParams.update({"font.family": "Microsoft YaHei", "axes.unicode_minus": False,
+                         "font.size": 8, "axes.linewidth": 0.8,
                          "legend.frameon": False, "axes.grid": True,
                          "grid.alpha": 0.3, "grid.linewidth": 0.5})
     rounds = list(range(len(plan)))
     starts = _segments(plan)
     fig, axes = plt.subplots(1, 2, figsize=(9.8, 3.2))
     for ax, key, ylabel, scale in (
-            (axes[0], "mean_lat", "mean $|d|$ (mm), whole round", 1000.0),
-            (axes[1], "max_lat", "peak $|d|$ (mm)", 1000.0)):
+            (axes[0], "mean_lat", r"全轮均值 $|d|$ (mm)", 1000.0),
+            (axes[1], "max_lat", r"轮内峰值 $|d|$ (mm)", 1000.0)):
         for arm in ARMS:
             series = []
             for r in rounds:
@@ -214,7 +215,7 @@ def plot(rows, param_name, plan, path):
             name = f"{plan[s]['track']}/{plan[s]['scenario']}"
             ax.annotate(name, (s - 0.45, 1.0), xycoords=("data", "axes fraction"),
                         fontsize=6, va="top", ha="left", color="0.35")
-        ax.set_xlabel("round")
+        ax.set_xlabel("轮次")
         ax.set_ylabel(ylabel)
         ax.set_xticks(rounds)
     axes[0].legend(fontsize=6.2, ncol=2, loc="upper right")

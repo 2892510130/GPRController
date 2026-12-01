@@ -31,16 +31,16 @@ STYLE = {
 
 LABELS = {
     "osvgp": "OSVGP",
-    "osvgp_add": "OSVGP + add",
+    "osvgp_add": "OSVGP（扩充）",
     "bijl": "Bijl",
-    "bijl_add": "Bijl + add",
-    "agp": "AGP",
-    "agp_add": "AGP + add",
+    "bijl_add": "Bijl（扩充）",
+    "agp": "ASGP（滑动窗口）",
+    "agp_add": "ASGP（扩充）",
 }
 
 METRICS = (
-    ("lat", "mean_lat", 1000.0, r"mean $|\bar d|$ (mm)"),
-    ("head", "mean_head", 1.0, r"mean $|\bar\theta_e|$ (rad)"),
+    ("lat", "mean_lat", 1000.0, r"均值 $|\bar d|$ (mm)"),
+    ("head", "mean_head", 1.0, r"均值 $|\bar\theta_e|$ (rad)"),
 )
 
 
@@ -67,7 +67,8 @@ def main() -> None:
     scenes = sorted({(r["train_scenario"], r["test_track"]) for r in rows})
     arms = [a for a in LABELS if any(r["arm"] == a for r in rows)]
 
-    plt.rcParams.update({"font.size": 9, "axes.linewidth": 0.8,
+    plt.rcParams.update({"font.family": "Microsoft YaHei", "axes.unicode_minus": False,
+                         "font.size": 9, "axes.linewidth": 0.8,
                          "legend.frameon": False, "axes.grid": True,
                          "grid.alpha": 0.3, "grid.linewidth": 0.5})
 
@@ -89,10 +90,10 @@ def main() -> None:
                 y = [float(r[field]) * scale for r in sel]
                 ax.plot(x, y, lw=1.3, ms=3.4, label=LABELS[arm], **STYLE[arm])
             ax.set_yscale("log")
-            ax.set_xlabel("round")
+            ax.set_xlabel("轮次")
             ax.set_ylabel(ylabel)
             ax.set_xticks(range(0, 10, 1))
-            ax.set_title(f"train={scenario}, deploy={track}", fontsize=9)
+            ax.set_title(f"训练 {scenario}，部署 {track}", fontsize=9)
             ax.legend(fontsize=6.4, ncol=2, loc="upper right")
             fig.tight_layout()
             for ext in ("pdf", "png"):

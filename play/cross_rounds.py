@@ -63,12 +63,12 @@ CORE_ARMS = ["trained-noninc", "trained-inc", "default-noninc", "default-inc"]
 EXTRA_ARMS = ["trained-inc-var", "default-inc-var"]
 
 LABELS = {
-    "trained-noninc": "trained params, no expansion",
-    "trained-inc": "trained params + expansion",
-    "default-noninc": "default params, no expansion",
-    "default-inc": "default params + expansion",
-    "trained-inc-var": "trained params + variance expansion",
-    "default-inc-var": "default params + variance expansion",
+    "trained-noninc": "训练参数（不扩充）",
+    "trained-inc": "训练参数（扩充）",
+    "default-noninc": "默认参数（不扩充）",
+    "default-inc": "默认参数（扩充）",
+    "trained-inc-var": "训练参数（方差判据扩充）",
+    "default-inc-var": "默认参数（方差判据扩充）",
 }
 STYLE = {
     "trained-noninc": dict(color="#7f7f7f", ls="--", marker="s"),
@@ -165,19 +165,20 @@ def plot(rows, arms, path):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    plt.rcParams.update({"font.size": 8, "axes.linewidth": 0.8,
+    plt.rcParams.update({"font.family": "Microsoft YaHei", "axes.unicode_minus": False,
+                         "font.size": 8, "axes.linewidth": 0.8,
                          "legend.frameon": False, "axes.grid": True,
                          "grid.alpha": 0.3, "grid.linewidth": 0.5})
     fig, axes = plt.subplots(1, 2, figsize=(9.6, 3.2))
-    for ax, key, ylabel, scale in ((axes[0], "mean_lat", "mean $|d|$ (mm)", 1000.0),
-                                   (axes[1], "mean_head", r"mean $|\theta_e|$ (rad)", 1.0)):
+    for ax, key, ylabel, scale in ((axes[0], "mean_lat", r"均值 $|d|$ (mm)", 1000.0),
+                                   (axes[1], "mean_head", r"均值 $|\theta_e|$ (rad)", 1.0)):
         for arm in arms:
             sel = sorted((r for r in rows if r["arm"] == arm), key=lambda r: r["round"])
             if not sel:
                 continue
             ax.plot([r["round"] for r in sel], [r[key] * scale for r in sel],
                     lw=1.3, ms=3.2, label=LABELS[arm], **STYLE[arm])
-        ax.set_xlabel("round")
+        ax.set_xlabel("轮次")
         ax.set_ylabel(ylabel)
         ax.set_xticks(range(0, 10))
     axes[0].legend(fontsize=6.2, ncol=2, loc="upper right")
