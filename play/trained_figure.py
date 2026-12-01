@@ -45,7 +45,7 @@ def main() -> None:
     print("trained    : %.3f / %.3f / %.3f (M=%d)" % (
         *metrics(*m.predict(x), y), m.Z.shape[0]))
 
-    plt.rcParams.update({"font.size": 9, "axes.grid": True, "grid.alpha": 0.25,
+    plt.rcParams.update({"font.family": "Microsoft YaHei", "axes.unicode_minus": False, "font.size": 9, "axes.grid": True, "grid.alpha": 0.25,
                          "legend.frameon": False, "axes.linewidth": 0.8})
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.2))
 
@@ -59,14 +59,14 @@ def main() -> None:
     ylim = (lo - pad, hi + pad)
 
     panels = ((axes[0], mu_u, var_u, np.asarray(u).reshape(-1),
-               np.asarray(y)[::5].reshape(-1), "Untrained"),
+               np.asarray(y)[::5].reshape(-1), "未训练"),
               (axes[1], mu_t, var_t, np.asarray(m.Z).reshape(-1),
-               np.asarray(m.predict(m.Z)[0]).reshape(-1), "Trained"))
+               np.asarray(m.predict(m.Z)[0]).reshape(-1), "训练后"))
     for ax, mu, var, zx, zy, title in panels:
         std = np.sqrt(np.maximum(var, 0.0))
-        ax.plot(x, y, "xk", ms=5, mew=1.2, label="Training data")
-        ax.plot(zx, zy, "ob", ms=5, mew=1.0, label="Inducing points")
-        ax.plot(grid, mu, "r", lw=1.2, label="Mean")
+        ax.plot(x, y, "xk", ms=5, mew=1.2, label="训练数据")
+        ax.plot(zx, zy, "ob", ms=5, mew=1.0, label="诱导点")
+        ax.plot(grid, mu, "r", lw=1.2, label="预测均值")
         ax.fill_between(grid.ravel(), mu - 2 * std, mu + 2 * std,
                         color="red", alpha=0.15, label=r"$\pm 2\sigma$")
         ax.set_title(title, fontsize=10)

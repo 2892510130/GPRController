@@ -10,10 +10,10 @@ CSV = r"C:\Users\pc\Desktop\Personal\Code\GPRController\log\sweep\ul_rounds.csv"
 OUT = r"C:\Users\pc\Desktop\Personal\Graduation\zjuthesis\figure\gpmpc"
 
 LABELS = {
-    "trained-non-inc": "trained params, no expansion",
-    "trained-inc": "trained params + expansion",
-    "default-non-inc": "default params, no expansion",
-    "default-inc": "default params + expansion",
+    "trained-non-inc": "训练参数（不扩充）",
+    "trained-inc": "训练参数（扩充）",
+    "default-non-inc": "默认参数（不扩充）",
+    "default-inc": "默认参数（扩充）",
 }
 STYLE = {
     "trained-non-inc": dict(color="#7f7f7f", ls="--", marker="s"),
@@ -23,12 +23,12 @@ STYLE = {
 }
 
 rows = list(csv.DictReader(open(CSV)))
-plt.rcParams.update({"font.size": 8, "axes.linewidth": 0.8,
+plt.rcParams.update({"font.family": "Microsoft YaHei", "axes.unicode_minus": False, "font.size": 8, "axes.linewidth": 0.8,
                      "legend.frameon": False, "axes.grid": True,
                      "grid.alpha": 0.3, "grid.linewidth": 0.5})
 
-for key, idx, ylabel, scale in (("lat", 1, "mean $|d|$ (mm)", 1000.0),
-                                ("head", 2, r"mean $|\theta_e|$ (rad)", 1.0)):
+for key, idx, ylabel, scale in (("lat", 1, "均值 $|d|$ (mm)", 1000.0),
+                                ("head", 2, r"均值 $|\theta_e|$ (rad)", 1.0)):
     fig, ax = plt.subplots(figsize=(4.6, 3.0))
     for cls, style in STYLE.items():
         sel = sorted((r for r in rows if r["cls"] == cls),
@@ -37,7 +37,7 @@ for key, idx, ylabel, scale in (("lat", 1, "mean $|d|$ (mm)", 1000.0),
         col = "mean_lat" if idx == 1 else "mean_head"
         y = [float(r[col]) * scale for r in sel]
         ax.plot(x, y, lw=1.3, ms=3.2, **style, label=LABELS[cls])
-    ax.set_xlabel("round")
+    ax.set_xlabel("轮次")
     ax.set_ylabel(ylabel)
     ax.set_xlim(-0.3, 9.3)
     ax.set_xticks(range(0, 10, 1) if idx == 1 else range(0, 10, 2))
