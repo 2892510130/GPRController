@@ -33,9 +33,11 @@ def main() -> None:
     for ax, (title, d) in zip(axes, DATA.items()):
         xs = [0] + list(range(1, len(d["rounds"]) + 1))
         ys = [d["nominal"]] + d["rounds"]
-        ax.plot(xs[1:], ys[1:], "-o", color="#1f77b4", lw=1.4, ms=4.5, label="零阶 GP-MPC（默认）")
-        ax.plot([0], [ys[0]], "s", color="#7f7f7f", ms=6, label="名义 MPC")
-        ax.axhline(ys[0], color="#7f7f7f", lw=1.0, ls=":", zorder=0)
+        # 名义 MPC（x=0）与第 1 次部署之间也用线连起来，便于看出起点到第一次部署的下降
+        ax.plot(xs, ys, "-", color="#1f77b4", lw=1.4, zorder=2)
+        ax.plot(xs[1:], ys[1:], "o", color="#1f77b4", ms=4.5, label="零阶 GP-MPC（默认）", zorder=3)
+        ax.plot([0], [ys[0]], "s", color="#7f7f7f", ms=6, label="名义 MPC", zorder=4)
+        ax.axhline(ys[0], color="#7f7f7f", lw=1.0, ls=":", zorder=1)
         for x, y in zip(xs[1:], ys[1:]):
             ax.annotate(f"{y:.2f}", (x, y), textcoords="offset points",
                         xytext=(0, 7), ha="center", fontsize=7.5, color="#1f77b4")
