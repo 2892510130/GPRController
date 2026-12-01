@@ -44,6 +44,8 @@ DATA_DIR = "log/processed_data"
 OUT_DIR = "log/sweep"
 
 SCENARIOS = {
+    # no fault, no added latency: the nominal condition
+    "normal": dict(delay_window=1, bad_wheel=False),
     # delay_window=2 buffers the command by 1 step = 50 ms at dt = 0.05 s
     # (delay_window=3 would be 100 ms)
     "delay": dict(delay_window=2, bad_wheel=False),

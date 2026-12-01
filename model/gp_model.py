@@ -165,6 +165,14 @@ def _load_legacy_sparse_gp(model, path: str, kind: str) -> None:
     model.L_updated = True
     model.cholesky_valid = True
 
+    # Same reference variance as fit() and the Npz loader, so the variance-based
+    # inducing-point criterion behaves identically for legacy files.
+    try:
+        _, var_train = model.predict_noiseless(model.X, full_cov=False)
+        model.var_ref = float(np.mean(np.asarray(var_train)))
+    except Exception:
+        model.var_ref = 1.0
+
 
 def _load_sparse_gp(model, path: str, kind: str) -> None:
     if not _is_npz_file(path):
@@ -270,6 +278,15 @@ def _load_sparse_gp(model, path: str, kind: str) -> None:
         model.L_updated = True
     else:
         model.L_updated = False
+
+    # Reference posterior variance used by the variance-based inducing-point
+    # criterion. fit() computes it, so a loaded model has to recompute it,
+    # otherwise the criterion silently falls back to 1.0 and never triggers.
+    try:
+        _, var_train = model.predict_noiseless(model.X, full_cov=False)
+        model.var_ref = float(np.mean(np.asarray(var_train)))
+    except Exception:
+        model.var_ref = 1.0
 
 
 class SparseFITCGP:

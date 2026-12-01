@@ -612,7 +612,8 @@ class LinearMPC:
             ratio = float(np.asarray(var).reshape(-1)[0]) / max(getattr(gp, "var_ref", 1.0), 1e-12)
             return ratio > float(getattr(self.gaussian_dict, "variance_ratio", 4.0))
         var_new, aa = gp.check_new_inducing_var(z)
-        return bool(var_new > aa * 0.01)
+        threshold = float(getattr(self.gaussian_dict, "inducing_threshold", 0.01))
+        return bool(var_new > aa * threshold)
 
     def record_gpr_data(self):
         if self.gpr_file is None:

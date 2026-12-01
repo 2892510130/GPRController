@@ -80,6 +80,9 @@ class GaussianConfig:
     # training-set reference, see variance_ratio)
     inducing_criterion:   str = "subspace"
     variance_ratio:       float = 4.0
+    # Relative residual variance that triggers an expansion under the "subspace"
+    # criterion; the original rule used 1%.
+    inducing_threshold:   float = 0.01
     # Length of the "window" update rule's data buffer. 0 keeps every sample the
     # model was trained on and only rotates one row per step (FIFO); a positive
     # value trims the buffer to that many rows, giving a true short sliding window.

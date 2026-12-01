@@ -55,10 +55,17 @@ FIELDS = ["cls", "round", "steps", "mean_lat", "max_lat", "mean_head",
           "max_head", "m_final", "ms_per_step"]
 
 
-def default_params() -> list:
+def default_params(feature_dim: int | None = None) -> list:
     """Hyper-parameters used by the 'default' class: unit signal variance and
-    unit ARD length-scales, tiny likelihood noise (same convention as the yaml)."""
-    return [[1e-8, 1.0] + [1.0] * 12 for _ in range(2)]
+    unit ARD length-scales, tiny likelihood noise (same convention as the yaml).
+
+    ``feature_dim`` defaults to ``4 * input_window`` taken from the base config,
+    so the length-scale vector always matches the regression vector instead of
+    being hard-coded to the 12 dimensions of the ``input_window = 3`` setup.
+    """
+    if feature_dim is None:
+        feature_dim = 4 * Config.from_yaml(BASE_CONFIG).gaussian.input_window
+    return [[1e-8, 1.0] + [1.0] * int(feature_dim) for _ in range(2)]
 
 
 def run_round(cls, rnd, track, data_path, n_data, params, prefix):
